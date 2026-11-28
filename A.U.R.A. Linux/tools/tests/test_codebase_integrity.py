@@ -17,7 +17,7 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 # ==============================================================================
 """
-Comprehensive automated integrity & regression test suite for A.U.R.A. v0.6.0-alpha.4:
+Comprehensive automated integrity & regression test suite for A.U.R.A. v0.7.1-alpha.3:
 1. Syntax & Compilation check on all project source files (excluding virtual environments).
 2. Pure modular package imports and zero root-shim dependency check.
 3. EventBus edge case & high-throughput test.
@@ -30,8 +30,8 @@ Comprehensive automated integrity & regression test suite for A.U.R.A. v0.6.0-al
 
 import os
 import sys
-import importlib.util
 import py_compile
+import time
 import unittest
 
 _TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -42,30 +42,13 @@ _REPO_ROOT = os.path.dirname(_APP_ROOT)
 if _APP_ROOT not in sys.path:
     sys.path.insert(0, _APP_ROOT)
 
-from version import VERSION
+from core.version import VERSION
 from core import get_event_bus
 from core.events import RouteCalculatedEvent
 from subsystems.intel import IntelSubsystem, IntelReport, ThreatStatus
 from subsystems.map import MapRouter
 from subsystems.fleet_comp import FleetCompAnalyzer
 from subsystems.fitting import FittingSubsystem
-
-
-def _has_module(name: str) -> bool:
-    """True when the named module is importable in this tree."""
-    try:
-        return importlib.util.find_spec(name) is not None
-    except (ImportError, ValueError):
-        return False
-
-
-def _has_attr(module_name: str, attr: str) -> bool:
-    """True when the named module imports and exposes the given attribute."""
-    try:
-        module = importlib.import_module(module_name)
-    except Exception:
-        return False
-    return hasattr(module, attr)
 
 
 class TestCodebaseIntegrity(unittest.TestCase):
@@ -243,8 +226,14 @@ Medium Ancillary Current Router I
         print(" -> Fitting subsystem EFT parsing, slot layout, and Dogma stats verified.")
 
     def test_07_version_consistency(self):
-        """Ensure v0.6.0-alpha.4 is the canonical product version."""
-        self.assertEqual(VERSION, "v0.6.0-alpha.4")
+        """Ensure core.version constants are internally consistent and valid."""
+        from core.version import __version__, APP_VERSION, INSTALLER_EXE_NAME, APP_EXE_NAME
+        self.assertTrue(VERSION.startswith("v"), f"VERSION must start with 'v': {VERSION}")
+        self.assertEqual(VERSION, f"v{APP_VERSION}")
+        self.assertEqual(__version__, APP_VERSION)
+        self.assertRegex(VERSION, r"^v\d+\.\d+(?:\.\d+)?(?:-[a-zA-Z0-9.]+)?$")
+        self.assertEqual(INSTALLER_EXE_NAME, f"AURA_Setup_{VERSION}.exe")
+        self.assertEqual(APP_EXE_NAME, f"A.U.R.A.-{VERSION}.exe")
         print(f" -> Version string {VERSION} verified.")
 
     def test_08_hardware_profile_helpers(self):
@@ -315,12 +304,14 @@ Medium Ancillary Current Router I
 
         print(" -> Python 3.12.14 features (slots, StrEnum, PEP 678 notes, PEP 695) verified.")
 
-    @unittest.skipUnless(_has_module("tools.install_fetch"), "Windows-only installer internals not present")
     def test_10_install_fetch_tar_extraction(self):
         """Verify _extract_standalone_tar properly extracts tarballs without TarFile argument errors."""
         import tempfile
         import tarfile
-        from tools.install_fetch import _extract_standalone_tar
+        try:
+            from tools.install_fetch import _extract_standalone_tar
+        except ImportError as exc:
+            self.skipTest(f"Windows-only packaging helper not present on Linux: {exc}")
 
         with tempfile.TemporaryDirectory() as tmpdir:
             archive_path = os.path.join(tmpdir, "test_python.tar.gz")
@@ -344,11 +335,13 @@ Medium Ancillary Current Router I
 
         print(" -> _extract_standalone_tar extraction & path traversal guards verified.")
 
-    @unittest.skipUnless(_has_module("tools.installer_gui"), "Windows-only installer GUI internals not present")
     def test_11_nvidia_and_amd_gpu_profile_composition(self):
         """Verify multi-vendor GPU topology compositions for NVIDIA, AMD dGPU, AMD iGPU, and Ryzen AI NPU."""
         from hardware.profile import compose_install_plan, apply_install_mask, gpu_strategy_label
-        from tools.installer_gui import llama_wheel_for_profiles, primary_for_profiles
+        try:
+            from tools.installer_gui import llama_wheel_for_profiles, primary_for_profiles
+        except ImportError as exc:
+            self.skipTest(f"Windows-only installer GUI helper not present on Linux: {exc}")
 
         # 1. NVIDIA Dedicated GPU (RTX 4090 / RTX Ada)
         nvidia_dev = {
@@ -415,15 +408,17 @@ Medium Ancillary Current Router I
 
         print(" -> Multi-vendor GPU profile composition and routing masks verified.")
 
-    @unittest.skipUnless(_has_attr("bootstrap.bootstrap_llama", "_sanitize_stale_toolkit_env"), "Windows-only DLL bootstrap internals not present")
     def test_12_gpu_dll_bootstrapper_and_sanitizer(self):
         """Verify DLL search registration and stale environment sanitization for CUDA and HIP/Vulkan."""
-        from bootstrap.bootstrap_llama import (
-            _sanitize_stale_toolkit_env,
-            _cuda_bin_dirs,
-            _vulkan_bin_dirs,
-            configure_llama_dll_paths,
-        )
+        try:
+            from bootstrap.bootstrap_llama import (
+                _sanitize_stale_toolkit_env,
+                _cuda_bin_dirs,
+                _vulkan_bin_dirs,
+                configure_llama_dll_paths,
+            )
+        except ImportError as exc:
+            self.skipTest(f"Windows-only DLL bootstrap helper not present on Linux: {exc}")
 
         # 1. Verify stale toolkit environment sanitization
         os.environ["CUDA_PATH"] = r"C:\fake\nonexistent\cuda_path"
@@ -445,10 +440,12 @@ Medium Ancillary Current Router I
         self.assertIsInstance(paths_diag, list)
         print(" -> GPU DLL bootstrapper, directory discovery, and environment sanitization verified.")
 
-    @unittest.skipUnless(_has_module("requirements._check_drivers"), "Windows-only driver checker URLs not present")
     def test_13_driver_checker_urls_and_fallback_resilience(self):
         """Verify vendor driver URLs and fallback resilience constants."""
-        from requirements._check_drivers import NVIDIA_URL, AMD_URL, INTEL_GPU_URL, INTEL_NPU_URL
+        try:
+            from requirements._check_drivers import NVIDIA_URL, AMD_URL, INTEL_GPU_URL, INTEL_NPU_URL
+        except ImportError as exc:
+            self.skipTest(f"Windows-only driver checker not present on Linux: {exc}")
         self.assertTrue(NVIDIA_URL.startswith("https://www.nvidia.com/"))
         self.assertTrue(AMD_URL.startswith("https://www.amd.com/"))
         self.assertTrue(INTEL_GPU_URL.startswith("https://www.intel.com/"))
@@ -461,12 +458,14 @@ Medium Ancillary Current Router I
         self.assertIn("install_cpu.bat", install_hint_for_gpu("UnknownVendor"))
         print(" -> Driver check URLs, installation hints, and fallback mappings verified.")
 
-    @unittest.skipUnless(_has_module("install_fetch"), "Windows-only install_fetch bootstrap not present")
     def test_14_cross_platform_detection_and_clean_dll_bootstrap(self):
         """Verify dynamic OS detection, Wine/Proton fallback directory, and clean native Qt bootstrap."""
-        from install_fetch import detect_os_environment, missing_vcredist_dlls, vcredist_present
-        from bootstrap import configure_qt_paths
-        from bootstrap.bootstrap_runtime import is_wine_or_proton, _preload_qt_dlls
+        try:
+            from install_fetch import detect_os_environment, missing_vcredist_dlls, vcredist_present
+            from bootstrap import configure_qt_paths
+            from bootstrap.bootstrap_runtime import is_wine_or_proton, _preload_qt_dlls
+        except ImportError as exc:
+            self.skipTest(f"Windows-only Wine/DLL bootstrap helper not present on Linux: {exc}")
 
         # 1. Verify OS environment detection
         os_info = detect_os_environment()
@@ -674,6 +673,213 @@ Medium Ancillary Current Router I
         self.assertTrue(bool(xmpp_strict_ctx.options & ssl.OP_NO_TLSv1_1))
 
         print(" -> Mumble & XMPP hardened TLS 1.2+ contexts, legacy protocol ciphers, and validation verified.")
+
+    def test_17_combat_and_utilities_subsystems(self):
+        """Verify Combat and Utilities subsystems, Dogma calculations, and SDE integrations in v0.7.1-alpha.3."""
+        from subsystems.combat import CombatSubsystem, CombatLogParser
+        from subsystems.utilities import (
+            UtilitiesSubsystem, ReprocessingCalculator, PICalculator,
+        )
+        from subsystems.fitting.dogma import (
+            calculate_drone_dps, apply_pirate_implant_set,
+            apply_combat_booster, apply_wormhole_weather,
+        )
+
+        # 1. Combat log parser & subsystem
+        combat_sub = CombatSubsystem()
+        self.assertTrue(combat_sub.initialize())
+        self.assertTrue(combat_sub.start())
+
+        parser = CombatLogParser()
+        ev1 = parser.parse_line("[ 2026.10.14 02:00:00 ] (combat) 420 to Drifter Response Battleship - Heavy Missile Launcher II - Glancing Hit")
+        self.assertIsNotNone(ev1)
+        self.assertEqual(ev1.amount, 420)
+        self.assertFalse(ev1.is_incoming)
+
+        ev2 = parser.parse_line("[ 2026.10.14 02:00:01 ] (combat) 850 from Drifter Response Battleship - Lux Kontos - Wrecking Hit")
+        self.assertIsNotNone(ev2)
+        self.assertEqual(ev2.amount, 850)
+        self.assertTrue(ev2.is_incoming)
+        self.assertEqual(ev2.quality, "Wrecking")
+
+        ev_ewar = parser.parse_line("[ 2026.10.14 02:00:02 ] (combat) Warp scramble attempt from HostileScout to you!")
+        self.assertIsNotNone(ev_ewar)
+        self.assertEqual(ev_ewar.ewar_type, "SCRAMBLE")
+
+        now_ts = time.strftime("%Y.%m.%d %H:%M:%S", time.localtime())
+        combat_sub.ingest_log_line(f"[ {now_ts} ] (combat) 500 to HostileScout - Scourge Fury Heavy Missile - Penetrates")
+        combat_sub.ingest_log_line(f"[ {now_ts} ] (combat) 300 from HostileScout - Heavy Pulse Laser II - Glancing Hit")
+        snap = combat_sub.get_combat_snapshot()
+        self.assertGreater(snap["dps"]["outgoing_10s"], 0.0)
+        self.assertGreater(snap["dps"]["incoming_10s"], 0.0)
+        self.assertTrue(combat_sub.stop())
+
+        # 2. Utilities subsystem
+        util_sub = UtilitiesSubsystem()
+        self.assertTrue(util_sub.initialize())
+        self.assertTrue(util_sub.start())
+
+        # Valuation
+        val_res = util_sub.parse_cargo("Tritanium\t1000000\tMinerals\nHeavy Missile Launcher II\t5\tMissile Launcher Heavy")
+        self.assertEqual(len(val_res.items), 2)
+        self.assertGreater(val_res.total_volume_m3, 0.0)
+        self.assertGreater(val_res.total_isk, 0.0)
+        self.assertTrue(len(val_res.recommended_hauler) > 0)
+
+        # Reprocessing
+        rep_res = util_sub.calculate_reprocessing("Veldspar", 10000, efficiency_pct=0.75)
+        self.assertEqual(rep_res.ore_units, 10000)
+        self.assertTrue(any(m.mineral == "Tritanium" for m in rep_res.minerals))
+        self.assertGreater(rep_res.mineral_value_isk, 0.0)
+
+        # Survey Scan
+        survey_res = util_sub.parse_survey_scan("Veldspar\t50000\t15000m\nScordite\t25000\t22000m")
+        self.assertEqual(len(survey_res), 2)
+        self.assertGreater(survey_res[0].volume_m3, 0.0)
+
+        # Killmail parser
+        km_text = """2026.10.14 02:30:00
+Victim: TestVictim
+Corp: TestCorp
+Alliance: TestAlliance
+Faction: None
+Destroyed: Drake
+System: J123456
+Damage Taken: 45000
+Involved Parties:
+Name: TestAttacker (laid the final blow)
+Damage Done: 45000
+Destroyed items:
+Heavy Missile Launcher II
+Scourge Heavy Missile, Qty: 500
+Dropped items:
+Damage Control II
+Large Shield Extender II"""
+        km_res = util_sub.parse_killmail(km_text)
+        self.assertEqual(km_res.ship_name, "Drake")
+        self.assertEqual(km_res.victim_name, "TestVictim")
+        self.assertTrue(len(km_res.eft_fit) > 0)
+        self.assertIn("[Drake, ", km_res.eft_fit)
+
+        # PI Calculator
+        pi_calc = PICalculator()
+        tree = pi_calc.solve_production_tree("Broadcast Node", 1)
+        self.assertEqual(tree["tier"], "P4")
+        self.assertIn("inputs", tree)
+        self.assertTrue(util_sub.stop())
+
+        # 3. Dogma calculations
+        drone_res = calculate_drone_dps(50.0, 50.0, [{"name": "Hobgoblin II", "count": 5}])
+        self.assertGreater(drone_res["total_drone_dps"], 50.0)
+
+        stats = {"ehp": 50000.0, "max_velocity": 1500.0, "shield_hp": 10000.0, "armor_hp": 8000.0}
+        boosted = apply_pirate_implant_set(stats, "High-grade Snake")
+        self.assertGreater(boosted["max_velocity"], 1500.0)
+
+        boosted2 = apply_combat_booster(stats, "Standard Crash")
+        self.assertEqual(boosted2["ehp"], 50000.0)
+
+        weather_stats = apply_wormhole_weather(stats, "Wolf-Rayet", 4)
+        self.assertGreater(weather_stats["armor_hp"], 8000.0)
+
+        print(" -> Combat, Utilities, and Dogma extensions (v0.7.1-alpha.3) verified cleanly.")
+
+    def test_18_adversarial_regression_verification(self):
+        """Regression tests for adversarial review fixes across market data, parsers, dogma, and dscan."""
+        import time
+        from core.eve_market_data import lookup_market_price
+        from subsystems.combat.parser import CombatLogParser
+        from subsystems.utilities.valuation_parser import CargoValuationParser
+        from subsystems.utilities.mining_parser import SurveyScannerParser
+        from subsystems.utilities.reprocessing import ReprocessingCalculator
+        from subsystems.fitting.dogma import apply_wormhole_weather, apply_pirate_implant_set
+        from subsystems.dscan import DScanSubsystem
+
+        # 1. Non-greedy deadspace and ore pricing in eve_market_data
+        from core.eve_market_data import BASELINE_ITEM_PRICES
+        self.assertEqual(lookup_market_price("Core Scanner Probe I"), BASELINE_ITEM_PRICES["Core Scanner Probe I"])
+        self.assertEqual(lookup_market_price("Core Probe Launcher I"), BASELINE_ITEM_PRICES["Core Probe Launcher I"])
+        self.assertEqual(lookup_market_price("Veldspar"), BASELINE_ITEM_PRICES["Veldspar"])
+        self.assertEqual(lookup_market_price("Pith X-Type Large Shield Booster"), 180_000_000.0)
+        self.assertEqual(lookup_market_price("Centus A-Type Medium Armor Repairer"), 180_000_000.0)
+
+        # Reprocessing raw ore valuation: 10,000 Veldspar matches baseline ore price, not 1B fallback
+        expected_raw = round(10_000 * BASELINE_ITEM_PRICES["Veldspar"], 2)
+        rep = ReprocessingCalculator.calculate("Veldspar", 10_000, efficiency_pct=0.85, tax_pct=0.01)
+        self.assertAlmostEqual(rep.raw_ore_value_isk, expected_raw, places=2)
+        self.assertGreater(rep.mineral_value_isk, 100_000.0)
+        self.assertGreater(rep.profit_margin_pct, -25.0)
+
+        # 2. Combat gamelog timestamp parsing (UTC vs local test time)
+        now = time.time()
+        # Authentic UTC log line
+        utc_str = time.strftime("%Y.%m.%d %H:%M:%S", time.gmtime(now))
+        parsed_utc_ts = CombatLogParser._parse_timestamp(utc_str)
+        self.assertLess(abs(now - parsed_utc_ts), 2.0)
+
+        # Local mock log line
+        loc_str = time.strftime("%Y.%m.%d %H:%M:%S", time.localtime(now))
+        parsed_loc_ts = CombatLogParser._parse_timestamp(loc_str)
+        self.assertLess(abs(now - parsed_loc_ts), 2.0)
+
+        # 3. Header row skipping in Valuation and Survey Scanner
+        val_text = "Name\tQuantity\tGroup\tVolume\nItem\tQty\tGroup\tVolume\nVeldspar\t1,000\tOre\t100 m3\n"
+        val = CargoValuationParser.parse_clipboard(val_text)
+        self.assertIsNotNone(val)
+        self.assertEqual(len(val.items), 1)
+        self.assertEqual(val.items[0].name, "Veldspar")
+        self.assertEqual(val.items[0].quantity, 1000)
+
+        scan_text = "Ore\tQuantity\tVolume\tDistance\nVeldspar\t5,000\t500 m3\t10.5 km\n"
+        scan = SurveyScannerParser.parse_clipboard(scan_text)
+        self.assertEqual(len(scan), 1)
+        self.assertEqual(scan[0].ore_name, "Veldspar")
+        self.assertEqual(scan[0].units, 5000)
+
+        # 4. Dogma stat aliases for WH weather and pirate implants
+        fit_stats = {
+            "total_dps": 400.0,
+            "align_time": 6.5,
+            "ehp": 45000.0,
+            "mobility": {"max_speed": 1200.0, "align_time": 6.5},
+        }
+        # Magnetar C4 gives +56% damage (400 * 1.56 = 624.0)
+        magnetar_stats = apply_wormhole_weather(fit_stats, "Magnetar", 4)
+        self.assertEqual(magnetar_stats["total_dps"], 624.0)
+
+        # High-Grade Snake gives +24.7% speed and -16% inertia
+        snake_stats = apply_pirate_implant_set(fit_stats, "High-grade Snake")
+        self.assertGreater(snake_stats["mobility"]["max_speed"], 1400.0)
+        self.assertLess(snake_stats["align_time"], 6.0)
+        self.assertLess(snake_stats["mobility"]["align_time"], 6.0)
+
+        # 5. D-Scan snapshot diffing in DScanSubsystem
+        dscan_sub = DScanSubsystem()
+        dscan_sub.initialize()
+        snap1 = dscan_sub.parse_dscan("Drake\t1\t10km\nRaven\t1\t15km")
+        snap2 = dscan_sub.parse_dscan("Drake\t1\t10km\nRaven\t1\t15km\nHulk\t1\t5km")
+        diff = dscan_sub.diff_snapshots(snap2, snap1)
+        self.assertIsNotNone(diff)
+        self.assertIn("Hulk", diff.summary_msg)
+        self.assertEqual(diff.added_ships.get("Hulk"), 1)
+        # Historical UTC log line (must preserve strict UTC timegm, not shifted by local timezone)
+        past_epoch = now - 86400 * 7
+        past_utc_str = time.strftime("%Y.%m.%d %H:%M:%S", time.gmtime(past_epoch))
+        parsed_past_ts = CombatLogParser._parse_timestamp(past_utc_str)
+        self.assertLess(abs(past_epoch - parsed_past_ts), 2.0)
+
+        # Corrupted / invalid timestamp string fallback
+        self.assertGreater(CombatLogParser._parse_timestamp("INVALID-TIMESTAMP"), 0.0)
+
+        # 6. Normalized booster names in apply_combat_booster
+        from subsystems.fitting.dogma import apply_combat_booster
+        booster_fit = {"tracking_speed": 100.0}
+        b_res1 = apply_combat_booster(booster_fit, "standard drop")
+        b_res2 = apply_combat_booster(booster_fit, "Standard Drop Booster")
+        self.assertEqual(b_res1["tracking_speed"], 125.0)
+        self.assertEqual(b_res2["tracking_speed"], 125.0)
+
+        print(" -> Adversarial regression verifications: ore prices, timestamp UTC, header filtering, dogma aliases, booster normalization, and D-Scan diff verified.")
 
 
 def run_tests():

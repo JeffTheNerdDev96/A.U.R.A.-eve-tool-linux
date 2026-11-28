@@ -3,6 +3,9 @@
 # Adaptive Underworld Recon Array (A.U.R.A.)
 # Copyright (C) 2026 JeffTheNerdDev96
 #
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 JeffTheNerdDev96
+#
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Affero General Public License as published by
 # the Free Software Foundation, either version 3 of the License, or
@@ -91,10 +94,11 @@ class EventBus(QObject):
         handlers = list(self._subscribers.get(event_type, ()))
 
         # Parent match handlers (e.g. subscribing to BaseEvent catches all)
-        if len(self._subscribers) > 1:
-            for registered_type, subscriber_list in self._subscribers.items():
-                if registered_type is not event_type and isinstance(event, registered_type):
-                    handlers.extend(subscriber_list)
+        for registered_type, subscriber_list in list(self._subscribers.items()):
+            if registered_type is not event_type and isinstance(event, registered_type):
+                for sub in subscriber_list:
+                    if sub not in handlers:
+                        handlers.append(sub)
 
         for handler in handlers:
             try:

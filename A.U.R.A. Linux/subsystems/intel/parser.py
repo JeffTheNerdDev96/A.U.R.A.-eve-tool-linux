@@ -3,6 +3,9 @@
 # Adaptive Underworld Recon Array (A.U.R.A.)
 # Copyright (C) 2026 JeffTheNerdDev96
 #
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 JeffTheNerdDev96
+#
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Affero General Public License as published by
 # the Free Software Foundation, either version 3 of the License, or
@@ -30,6 +33,18 @@ from .models import IntelReport
 
 _STRIP_CHARS = ".,;:!?\"'()[]{}<>`~*|\\/\ufeff\u200b\u200e\u200f\u00a0 \t\r\n"
 
+_SYSTEM_NOISE_PATTERNS = (
+    "channel changed to local",
+    "channel changed to",
+    "connecting to",
+    "connection lost",
+    "channel motd",
+    "session started",
+    "listener:",
+    "channel name:",
+    "channel id:",
+)
+
 # RegEx patterns for counts and keywords
 _RE_HAS_DIGIT = re.compile(r"\d")
 _RE_COUNT_EXPLICIT_PLUS = re.compile(r"\+\s*(\d{1,3})\b")
@@ -44,11 +59,33 @@ _RE_NV = re.compile(r"\b(?:nv|na|no\s*visual|unlocated)\b", re.IGNORECASE)
 
 _RE_CYNO = re.compile(r"\b(?:cyno|cynos|cynou|lit|beacon|dropper|hotdrop|hot-drop)\b", re.IGNORECASE)
 _RE_BUBBLE = re.compile(r"\b(?:bubble|bubbled|bubbles|drag)\b", re.IGNORECASE)
+_RE_HTML_TAGS = re.compile(r"<[^>]+>")
 
 _CAPITAL_KEYWORDS = frozenset({"titan", "super", "supercarrier", "dread", "dreadnought", "carrier", "fax", "rorqual", "capital"})
 _BATTLESHIP_KEYWORDS = frozenset({"battleship", "battleships", "bs", "marauder", "blops", "black ops"})
-_MEDIUM_KEYWORDS = frozenset({"battlecruiser", "battlecruisers", "bc", "cruiser", "cruisers", "hac", "t3c", "recon", "command ship", "destroyer", "destroyers", "dictor", "hic"})
+_MEDIUM_KEYWORDS = frozenset({"battlecruiser", "battlecruisers", "bc", "cruiser", "cruisers", "hac", "t3c", "recon", "command ship", "destroyer", "destroyers", "dictor", "interdictor", "hic"})
 _FRIGATE_KEYWORDS = frozenset({"frigate", "frigates", "frig", "interceptor", "interceptors", "ceptor", "af", "covops", "bomber", "eas", "shuttle", "corvette", "rookie"})
+
+# Bare "super" is both supercarrier slang and an English intensifier ("super quiet").
+_SUPER_INTENSIFIER_RE = re.compile(
+    r"\bsuper\s+(?:quiet|hot|close|fast|slow|bad|good|nice|easy|hard|low|high|busy|empty|dead|safe|clear|calm|cool|late|early|long|short|far|near|active|stacked|boring)\b",
+    re.IGNORECASE,
+)
+
+
+def _keyword_pattern(words: frozenset[str]) -> re.Pattern[str]:
+    """Whole-word matcher. Optional trailing 's' covers plurals without substring hits."""
+    parts: List[str] = []
+    for word in sorted(words, key=len, reverse=True):
+        body = re.escape(word)
+        parts.append(body if word.endswith("s") else body + r"s?")
+    return re.compile(r"\b(?:" + "|".join(parts) + r")\b", re.IGNORECASE)
+
+
+_RE_CAPITAL_KW = _keyword_pattern(_CAPITAL_KEYWORDS)
+_RE_BATTLESHIP_KW = _keyword_pattern(_BATTLESHIP_KEYWORDS)
+_RE_MEDIUM_KW = _keyword_pattern(_MEDIUM_KEYWORDS)
+_RE_FRIGATE_KW = _keyword_pattern(_FRIGATE_KEYWORDS)
 
 _CAPITAL_CLASSES = frozenset({"Titan", "Supercarrier", "Dreadnought", "Carrier", "Force Auxiliary", "Lancer Dreadnought", "Faction Dreadnought", "Capital Industrial"})
 _BATTLESHIP_CLASSES = frozenset({"Battleship", "Faction Battleship", "Marauder", "Black Ops"})
@@ -123,8 +160,11 @@ class IntelParser:
     @classmethod
     def parse_single_line(cls, line: str, channel_name: str = "Intel") -> Optional[Dict[str, Any]]:
         line = clamp_text(strip_control_chars(line or ""), 1024)
-        clean_line = line.strip(" \t\r\n\ufeff\u200b\u200e\u200f\u00a0")
-        if not clean_line or clean_line.startswith("---") or "Channel Name:" in clean_line or "Listener:" in clean_line or "Session Started:" in clean_line:
+        clean_line = _RE_HTML_TAGS.sub("", line).strip(" \t\r\n\ufeff\u200b\u200e\u200f\u00a0")
+        if not clean_line or clean_line.startswith("---"):
+            return None
+        clean_lower = clean_line.lower()
+        if any(pat in clean_lower for pat in _SYSTEM_NOISE_PATTERNS):
             return None
 
         speaker = "Unknown"
@@ -134,14 +174,33 @@ class IntelParser:
         if clean_line.startswith("["):
             r_bracket = clean_line.find("]")
             if r_bracket > 1:
-                timestamp_str = clean_line[1:r_bracket].strip()
-                rest = clean_line[r_bracket + 1:].strip()
-                gt_pos = rest.find(">")
-                if gt_pos > 0:
-                    speaker = rest[:gt_pos].strip()
-                    msg = rest[gt_pos + 1:].strip()
+                cand_ts = clean_line[1:r_bracket].strip()
+                if any(c.isdigit() for c in cand_ts) and (":" in cand_ts or "." in cand_ts):
+                    timestamp_str = cand_ts
+                    rest = clean_line[r_bracket + 1:].strip()
+                    gt_pos = rest.find(">")
+                    if gt_pos > 0:
+                        speaker = rest[:gt_pos].strip()
+                        msg = rest[gt_pos + 1:].strip()
+                    else:
+                        msg = rest
                 else:
-                    msg = rest
+                    gt_pos = clean_line.find(">")
+                    if gt_pos > 0:
+                        speaker = clean_line[:gt_pos].strip()
+                        msg = clean_line[gt_pos + 1:].strip()
+                    else:
+                        msg = clean_line
+        else:
+            gt_pos = clean_line.find(">")
+            if gt_pos > 0:
+                speaker = clean_line[:gt_pos].strip()
+                msg = clean_line[gt_pos + 1:].strip()
+
+        # Exclude EVE System session notifications from generating hostile reports (BUG-PARSER-07)
+        spk_lower = speaker.strip().lower()
+        if spk_lower in ("eve system", "system") or spk_lower.startswith("eve system") or clean_lower.startswith("eve system"):
+            return None
 
         words = [w.strip(_STRIP_CHARS) for w in msg.split() if w.strip(_STRIP_CHARS)]
         if not words:
@@ -149,10 +208,16 @@ class IntelParser:
 
         engine = cls._get_engine()
         found_system: Optional[str] = None
-        for word in words:
-            record = engine.eve_map.resolve_system_name(word)
-            if record:
-                found_system = record["name"].upper()
+        # Test multi-token combinations against resolve_system_name (BUG-PARSER-08)
+        max_n = min(len(words), 5)
+        for n in range(max_n, 0, -1):
+            for i in range(len(words) - n + 1):
+                candidate = " ".join(words[i : i + n])
+                record = engine.eve_map.resolve_system_name(candidate)
+                if record:
+                    found_system = record["name"].upper()
+                    break
+            if found_system:
                 break
 
         if not found_system:
@@ -166,27 +231,36 @@ class IntelParser:
         ships: List[str] = []
         msg_lower = msg.lower()
 
-        has_capital = any(kw in msg_lower for kw in _CAPITAL_KEYWORDS)
-        has_battleship = any(kw in msg_lower for kw in _BATTLESHIP_KEYWORDS)
-        has_medium_hull = any(kw in msg_lower for kw in _MEDIUM_KEYWORDS)
-        has_frigate = any(kw in msg_lower for kw in _FRIGATE_KEYWORDS)
+        capital_text = _SUPER_INTENSIFIER_RE.sub(" ", msg_lower)
+        has_capital = _RE_CAPITAL_KW.search(capital_text) is not None
+        has_battleship = _RE_BATTLESHIP_KW.search(msg_lower) is not None
+        has_medium_hull = _RE_MEDIUM_KW.search(msg_lower) is not None
+        has_frigate = _RE_FRIGATE_KW.search(msg_lower) is not None
 
-        for word in words:
-            w_lower = word.lower()
-            if w_lower in _FAST_SHIP_LOOKUP:
-                ship_data = _FAST_SHIP_LOOKUP[w_lower]
-                canonical = ship_data.get("canonical_name", word)
-                if canonical and canonical not in ships:
-                    ships.append(canonical)
-                s_class = ship_data.get("class", "")
-                if s_class in _CAPITAL_CLASSES:
-                    has_capital = True
-                elif s_class in _BATTLESHIP_CLASSES:
-                    has_battleship = True
-                elif s_class in _MEDIUM_CLASSES:
-                    has_medium_hull = True
-                elif s_class in _FRIGATE_CLASSES:
-                    has_frigate = True
+        # Multi-token ship matching (e.g. "cane fleet", "harbi navy", "caracal navy issue")
+        used_word_indices = set()
+        max_ship_n = min(len(words), 4)
+        for n in range(max_ship_n, 0, -1):
+            for i in range(len(words) - n + 1):
+                if any(idx in used_word_indices for idx in range(i, i + n)):
+                    continue
+                cand_ship = " ".join(words[i : i + n]).lower()
+                if cand_ship in _FAST_SHIP_LOOKUP:
+                    ship_data = _FAST_SHIP_LOOKUP[cand_ship]
+                    canonical = ship_data.get("canonical_name", cand_ship)
+                    if canonical and canonical not in ships:
+                        ships.append(canonical)
+                    s_class = ship_data.get("class", "")
+                    if s_class in _CAPITAL_CLASSES:
+                        has_capital = True
+                    elif s_class in _BATTLESHIP_CLASSES:
+                        has_battleship = True
+                    elif s_class in _MEDIUM_CLASSES:
+                        has_medium_hull = True
+                    elif s_class in _FRIGATE_CLASSES:
+                        has_frigate = True
+                    for idx in range(i, i + n):
+                        used_word_indices.add(idx)
 
         if has_capital and "Capital" not in ships:
             ships.append("Capital")

@@ -18,7 +18,7 @@
 # ==============================================================================
 """
 Main entry point for Adaptive Underworld Recon Array (A.U.R.A.).
-Angel Cartel EVE Online Tactical AI Assistant - v0.6.0-alpha.4.
+Angel Cartel EVE Online Tactical AI Assistant.
 """
 import sys
 import os
@@ -26,11 +26,18 @@ import traceback
 import time
 import atexit
 
-from version import INSTALLER_EXE_NAME
+_APP_ROOT = os.path.dirname(os.path.abspath(__file__))
+if _APP_ROOT not in sys.path:
+    sys.path.insert(0, _APP_ROOT)
+
+from core.version import INSTALLER_EXE_NAME
 
 # Enforce no stale bytecode caching across all executions
 sys.dont_write_bytecode = True
 os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
+
+# Ensure legacy Protobuf stubs (e.g. pymumble) load under Protobuf 7.x+
+os.environ.setdefault("PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION", "python")
 
 if sys.stdout and hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding='utf-8', errors='replace')

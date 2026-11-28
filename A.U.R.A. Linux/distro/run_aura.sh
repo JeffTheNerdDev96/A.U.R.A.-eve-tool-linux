@@ -16,7 +16,7 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 # ==============================================================================
-# Native Linux Launcher for Adaptive Underworld Recon Array (A.U.R.A.) - v0.6.0-alpha.4
+# Native Linux Launcher for Adaptive Underworld Recon Array (A.U.R.A.)
 # ==============================================================================
 
 set -e
@@ -24,12 +24,15 @@ set -e
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
+AURA_VERSION="$(grep -oP 'VERSION\s*=\s*"\K[^"]+' "${APP_ROOT}/core/version.py" 2>/dev/null || echo "v1.0-beta")"
+
 export PYTHONUTF8=1
 export PYTHONIOENCODING=utf-8
 export PYTHONDONTWRITEBYTECODE=1
+export PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION="${PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION:-python}"
 
 echo "==================================================================="
-echo "  [+] Adaptive Underworld Recon Array (A.U.R.A.) - v0.6.0-alpha.4"
+echo "  [+] Adaptive Underworld Recon Array (A.U.R.A.) - ${AURA_VERSION}"
 echo "  Angel Cartel Cybernetics Division — Native Linux Release"
 echo "==================================================================="
 echo ""

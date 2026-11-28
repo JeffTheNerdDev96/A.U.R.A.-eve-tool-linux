@@ -3,6 +3,9 @@
 # Adaptive Underworld Recon Array (A.U.R.A.)
 # Copyright (C) 2026 JeffTheNerdDev96
 #
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 JeffTheNerdDev96
+#
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Affero General Public License as published by
 # the Free Software Foundation, either version 3 of the License, or
@@ -25,7 +28,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtCore import Qt, pyqtSignal, QTimer
 from PyQt6.QtGui import QColor, QFont
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QTextEdit, QPushButton,
@@ -53,6 +56,7 @@ class DScanTabWidget(QWidget):
         super().__init__(parent)
         self.dscan_subsystem = dscan_subsystem or DScanSubsystem()
         self.current_analysis: Optional[DScanAnalysis] = None
+        self.previous_analysis: Optional[DScanAnalysis] = None
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setStyleSheet(
             f"DScanTabWidget {{ background:transparent; }}"
@@ -97,6 +101,10 @@ class DScanTabWidget(QWidget):
         )
         self.input_edit.setMinimumHeight(80)
         self.input_edit.setMaximumHeight(130)
+        self._input_debounce_timer = QTimer(self)
+        self._input_debounce_timer.setSingleShot(True)
+        self._input_debounce_timer.setInterval(250)
+        self._input_debounce_timer.timeout.connect(self._on_debounced_input_changed)
         self.input_edit.textChanged.connect(self._on_input_changed)
         in_layout.addWidget(self.input_edit)
 
@@ -147,6 +155,11 @@ class DScanTabWidget(QWidget):
             f"background:{BG_PANEL}; border:1px solid #34d399; border-radius:4px;"
         )
         sum_row.addWidget(self.threat_badge)
+
+        sum_row.addSpacing(16)
+        self.diff_lbl = QLabel("")
+        self.diff_lbl.setStyleSheet(f"color:{TEXT_HINT}; font-size:11px;")
+        sum_row.addWidget(self.diff_lbl)
         sum_row.addStretch()
 
         self.copy_summary_btn = QPushButton("📋 Copy Breakdown")
@@ -194,7 +207,10 @@ class DScanTabWidget(QWidget):
         root.addLayout(bottom_bar)
 
     def _on_input_changed(self):
-        # Auto analyze on paste if text is present
+        # Debounce auto-analysis by 250ms to prevent lag on rapid typing
+        self._input_debounce_timer.start(250)
+
+    def _on_debounced_input_changed(self):
         text = self.input_edit.toPlainText().strip()
         if text:
             self._on_analyze()
@@ -203,9 +219,9 @@ class DScanTabWidget(QWidget):
         clip = QApplication.clipboard().text().strip()
         if clip:
             self.input_edit.setPlainText(clip)
-            self._on_analyze()
 
     def _on_clear(self):
+        self._input_debounce_timer.stop()
         self.input_edit.clear()
         self.table.setRowCount(0)
         self.total_ships_lbl.setText("Total Hostiles: 0")
@@ -214,7 +230,11 @@ class DScanTabWidget(QWidget):
             "color:#34d399; font-size:11px; font-weight:bold; padding:2px 6px; "
             f"background:{BG_PANEL}; border:1px solid #34d399; border-radius:4px;"
         )
+        self.diff_lbl.setText("")
         self.current_analysis = None
+        self.previous_analysis = None
+        if self.dscan_subsystem:
+            self.dscan_subsystem.last_analysis = None
 
     def _on_analyze(self):
         text = self.input_edit.toPlainText().strip()
@@ -222,7 +242,10 @@ class DScanTabWidget(QWidget):
             return
 
         analysis = self.dscan_subsystem.parse_dscan(text)
+        diff = self.dscan_subsystem.diff_snapshots(analysis, self.current_analysis)
+        self.previous_analysis = self.current_analysis
         self.current_analysis = analysis
+        self.dscan_subsystem.last_analysis = analysis
 
         # Update summary labels
         self.total_ships_lbl.setText(f"Total Hostiles: {analysis.total_ships}")
@@ -231,6 +254,15 @@ class DScanTabWidget(QWidget):
             f"color:{analysis.threat_color}; font-size:11px; font-weight:bold; padding:2px 6px; "
             f"background:{BG_PANEL}; border:1px solid {analysis.threat_color}; border-radius:4px;"
         )
+
+        # Update snapshot diff label
+        if diff.summary_msg:
+            if "Grid Stable" in diff.summary_msg or "Clear" in diff.summary_msg:
+                self.diff_lbl.setText(f"Δ {diff.summary_msg}")
+                self.diff_lbl.setStyleSheet(f"color:{TEXT_HINT}; font-size:11px;")
+            else:
+                self.diff_lbl.setText(f"Δ {diff.summary_msg}")
+                self.diff_lbl.setStyleSheet(f"color:#38bdf8; font-size:11px; font-weight:bold;")
 
         # Populate table
         self.table.setRowCount(len(analysis.class_summaries))

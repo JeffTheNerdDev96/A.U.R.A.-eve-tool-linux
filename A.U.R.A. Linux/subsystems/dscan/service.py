@@ -3,6 +3,9 @@
 # Adaptive Underworld Recon Array (A.U.R.A.)
 # Copyright (C) 2026 JeffTheNerdDev96
 #
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 JeffTheNerdDev96
+#
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Affero General Public License as published by
 # the Free Software Foundation, either version 3 of the License, or
@@ -24,7 +27,7 @@ from typing import override
 from core.base_subsystem import BaseSubsystem
 from core.events import DScanParsedEvent
 from .parser import DScanParser
-from .models import DScanAnalysis
+from .models import DScanAnalysis, DScanSnapshotDiff
 
 
 class DScanSubsystem(BaseSubsystem):
@@ -33,20 +36,21 @@ class DScanSubsystem(BaseSubsystem):
     def __init__(self):
         super().__init__(name="DScanSubsystem")
         self.parser = DScanParser()
+        self.last_analysis: DScanAnalysis | None = None
 
     @override
     def initialize(self) -> bool:
+        self.last_analysis = None
         return True
 
     @override
     def start(self) -> bool:
-        super().start()
-        return True
+        return super().start()
 
     @override
     def stop(self) -> bool:
-        super().stop()
-        return True
+        self.last_analysis = None
+        return super().stop()
 
     def parse_dscan(self, dscan_text: str) -> DScanAnalysis:
         """Parses raw D-Scan text and returns structured class breakdowns."""
@@ -60,3 +64,12 @@ class DScanSubsystem(BaseSubsystem):
             )
         )
         return analysis
+
+    def diff_snapshots(
+        self,
+        current: DScanAnalysis,
+        previous: DScanAnalysis | None = None,
+    ) -> DScanSnapshotDiff:
+        """Computes incremental vessel arrivals and departures between two D-Scan sweeps."""
+        prev = previous if previous is not None else self.last_analysis
+        return self.parser.diff_snapshots(current, prev)

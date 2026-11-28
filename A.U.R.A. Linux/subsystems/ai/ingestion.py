@@ -3,6 +3,9 @@
 # Adaptive Underworld Recon Array (A.U.R.A.)
 # Copyright (C) 2026 JeffTheNerdDev96
 #
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 JeffTheNerdDev96
+#
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Affero General Public License as published by
 # the Free Software Foundation, either version 3 of the License, or
@@ -21,11 +24,11 @@ Multiformat Tactical Ingestion Engine for EVE Online Adaptive Underworld Recon A
 Handles in-game screenshots (Overviews, D-Scans, Killmails), EFT fits, logs, and tactical briefs.
 """
 import os
-from typing import Dict, Any, List
+from typing import Dict, Any
 from PIL import Image, ImageEnhance
 
 from core.config import config
-from core.error_handler import AURAErrorCode, log_diagnostic_error
+from core.error_handler import AURAErrorCode, log_diagnostic_error, log_soft_failure
 from core.input_safety import clamp_text, strip_control_chars
 
 
@@ -52,7 +55,8 @@ class ImagePreprocessor:
         try:
             _check_file_size(image_path)
             Image.MAX_IMAGE_PIXELS = config.max_image_pixels
-            img = Image.open(image_path).convert("RGB")
+            with Image.open(image_path) as src:
+                img = src.convert("RGB")
             w, h = img.size
             extracted_lines = []
             
@@ -71,18 +75,14 @@ class ImagePreprocessor:
                 import pytesseract
                 ocr_text = pytesseract.image_to_string(enhanced_img)
                 if ocr_text:
-                    for line in ocr_text.splitlines():
+                    for line in ocr_text.split("\n"):
                         clean = line.strip()
                         if clean and clean not in extracted_lines:
                             extracted_lines.append(clean)
-            except Exception as ocr_exc:
+            except Exception as exc:
                 # Tesseract OCR is the sole vision backend on Linux; record a soft
-                # diagnostic instead of aborting screenshot ingestion.
-                log_diagnostic_error(
-                    AURAErrorCode.ERR_3004_INGESTION_FAILED,
-                    ocr_exc,
-                    "ImagePreprocessor.analyze_image_content (tesseract)",
-                )
+                # failure when pytesseract or the tesseract binary is unavailable.
+                log_soft_failure("ImagePreprocessor.analyze_image_content.tesseract", exc)
 
             extracted_text = _finalize_text(
                 "\n".join(extracted_lines) if extracted_lines

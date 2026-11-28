@@ -3,6 +3,9 @@
 # Adaptive Underworld Recon Array (A.U.R.A.)
 # Copyright (C) 2026 JeffTheNerdDev96
 #
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 JeffTheNerdDev96
+#
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Affero General Public License as published by
 # the Free Software Foundation, either version 3 of the License, or
@@ -20,7 +23,7 @@
 Intel subsystem: parse chat lines, track reports, publish EventBus events.
 """
 
-from typing import override
+from typing import override, Any, Optional
 import time
 
 from core.base_subsystem import BaseSubsystem, SubsystemStatus
@@ -51,21 +54,25 @@ class IntelSubsystem(BaseSubsystem):
 
     @override
     def start(self) -> bool:
-        super().start()
-        return True
+        return super().start()
 
     @override
     def stop(self) -> bool:
-        super().stop()
-        return True
+        return super().stop()
 
     def process_intel_line(self, line: str, channel_name: str = "Intel") -> list[IntelReport]:
         rep = self.process_raw_line(line, channel_name)
         return [rep] if rep else []
 
-    def process_raw_line(self, line: str, channel_name: str = "Intel") -> IntelReport | None:
+    def process_raw_line(
+        self,
+        line: str,
+        channel_name: str = "Intel",
+        parsed: Optional[dict[str, Any]] = None,
+    ) -> IntelReport | None:
         """Parse a raw chat log line once, store it, and publish intel events."""
-        parsed = IntelParser.parse_single_line(line, channel_name=channel_name)
+        if parsed is None:
+            parsed = IntelParser.parse_single_line(line, channel_name=channel_name)
         if not parsed:
             return None
 
@@ -139,12 +146,14 @@ class IntelSubsystem(BaseSubsystem):
 
     def tick_expiration(self) -> None:
         """Periodic tick to prune expired reports and dispatch notifications."""
-        expired_systems = self.stale_manager.prune_expired()
-        if expired_systems:
+        modified_systems = self.stale_manager.prune_expired()
+        active_threats = self.stale_manager.get_all_active_threats()
+        fully_expired = [s for s in modified_systems if s not in active_threats]
+        if fully_expired:
             self.event_bus.publish(
                 IntelStaleExpiredEvent(
-                    system=expired_systems[0],
-                    expired_report_ids=expired_systems,
+                    system=fully_expired[0],
+                    expired_report_ids=fully_expired,
                 )
             )
 

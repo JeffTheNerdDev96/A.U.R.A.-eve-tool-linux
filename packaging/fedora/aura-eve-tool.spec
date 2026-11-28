@@ -1,8 +1,8 @@
 %global         srcname A.U.R.A. Linux
 
 Name:           aura-eve-tool
-Version:        0.6.0
-Release:        0.4.alpha%{?dist}
+Version:        1.0
+Release:        0.1.beta%{?dist}
 Summary:        EVE Online tactical AI assistant and intel radar (Angel Cartel theme)
 License:        AGPL-3.0-or-later
 URL:            https://github.com/JeffTheNerdDev96/A.U.R.A.-eve-tool-linux
@@ -85,6 +85,10 @@ fi
 %{_libdir}/aura/aura-llm-setup.sh
 
 %changelog
+* Sat Nov 28 2026 JeffTheNerdDev96 <JeffTheNerdDev96@users.noreply.github.com> - 1.0-0.1.beta
+- Feature parity with Windows v1.0-beta (11-tab suite: Combat HUD, Utilities Hub,
+  2026 SDE/market/faction module refresh, Phi-4 Mini copilot, adversarial audit fixes)
+
 * Fri Dec 12 2025 JeffTheNerdDev96 <JeffTheNerdDev96@users.noreply.github.com> - 0.6.0-0.4.alpha
 - Feature parity with Windows v0.6.0-alpha.4 (D-Scan, Mumble VOIP, dogma math,
   eve_ships_data / eve_modules_data, cross-platform paths)

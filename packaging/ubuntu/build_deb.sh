@@ -12,14 +12,14 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "${HERE}/../.." && pwd)"
 SRC="${ROOT}/A.U.R.A. Linux"
 
-if [ ! -f "${SRC}/version.py" ]; then
+if [ ! -f "${SRC}/core/version.py" ]; then
     echo "[X] Source tree not found at: ${SRC}" >&2
     exit 1
 fi
 
-VER="$(grep -oP 'VERSION\s*=\s*"\K[^"]+' "${SRC}/version.py")"
-# v0.6.0-alpha.4 -> 0.6.0~alpha.4 (Debian sorts ~alpha below the final release)
-DEB_VER="$(printf '%s' "${VER}" | sed -E 's/^v//; s/-alpha\./~alpha./; s/-/./g')"
+VER="$(grep -oP 'VERSION\s*=\s*"\K[^"]+' "${SRC}/core/version.py")"
+# v1.0-beta -> 1.0~beta (Debian sorts ~beta/~alpha below the final release)
+DEB_VER="$(printf '%s' "${VER}" | sed -E 's/^v//; s/-(alpha|beta|rc)\./~\1./; s/-(alpha|beta|rc)$/~\1/; s/-/./g')"
 
 STAGE="${HERE}/build/aura-eve-tool-${DEB_VER}"
 rm -rf "${HERE}/build"

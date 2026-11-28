@@ -1,3 +1,14 @@
+aura-eve-tool (1.0~beta) unstable; urgency=medium
+
+  * Feature parity with the Windows v1.0-beta release:
+    - Port Combat HUD (subsystems/combat + ui/tabs/combat_tab.py) with Steam/Proton/Wine gamelog discovery
+    - Port Utilities Hub (subsystems/utilities + ui/tabs/utilities_tab.py): PI calculator, ore reprocessing, cargo valuation, killmail importer, mining survey scanner
+    - Sync 2026 SDE/market/PI/wormhole/faction module datasets (604 Dogma modules)
+    - Canonical core/version.py (v1.0-beta), Microsoft Phi-4 Mini copilot refinement, multibox scaling (1-32 clients)
+    - All v0.7.1-alpha.1 through v1.0-beta adversarial audit fixes and performance optimizations
+
+ -- JeffTheNerdDev96 <JeffTheNerdDev96@users.noreply.github.com>  Sat, 28 Nov 2026 12:00:00 +0000
+
 aura-eve-tool (0.6.0~alpha.4) unstable; urgency=medium
 
   * Feature parity with the Windows v0.6.0-alpha.4 release:

@@ -3,6 +3,9 @@
 # Adaptive Underworld Recon Array (A.U.R.A.)
 # Copyright (C) 2026 JeffTheNerdDev96
 #
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 JeffTheNerdDev96
+#
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Affero General Public License as published by
 # the Free Software Foundation, either version 3 of the License, or
@@ -87,7 +90,7 @@ class XMPPTabWidget(QWidget):
     def __init__(self, xmpp_subsystem: Optional[XMPPChatSubsystem] = None, parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.xmpp_subsystem = xmpp_subsystem or XMPPChatSubsystem()
-        if not self.xmpp_subsystem.is_running:
+        if not self.xmpp_subsystem.is_running():
             self.xmpp_subsystem.initialize()
 
         self.selected_target: str = "broadcasts@conference.alliance.net"
@@ -485,7 +488,7 @@ class XMPPTabWidget(QWidget):
 
         is_current_view = (
             (is_groupchat and self.is_groupchat and msg.room_jid.lower() == selected_clean)
-            or (not is_groupchat and not self.is_groupchat and (target_id == selected_bare or recip_id == selected_bare or selected_bare in target_id))
+            or (not is_groupchat and not self.is_groupchat and (target_id == selected_bare or recip_id == selected_bare))
         )
 
         is_self = False

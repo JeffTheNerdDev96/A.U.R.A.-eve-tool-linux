@@ -3,6 +3,9 @@
 # Adaptive Underworld Recon Array (A.U.R.A.)
 # Copyright (C) 2026 JeffTheNerdDev96
 #
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 JeffTheNerdDev96
+#
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Affero General Public License as published by
 # the Free Software Foundation, either version 3 of the License, or
@@ -54,8 +57,7 @@ class WormholeSubsystem(BaseSubsystem):
 
     @override
     def initialize(self) -> bool:
-        """Initializes data structures and event subscriptions."""
-        # Initial chain placeholder
+        """Seed an empty chain so systems can be linked before any signature scan."""
         self.active_chain = WormholeChain(
             chain_id=str(uuid.uuid4()),
             home_system="",
@@ -65,30 +67,34 @@ class WormholeSubsystem(BaseSubsystem):
     @override
     def start(self) -> bool:
         """Starts active chain monitoring / timers."""
-        super().start()
-        return True
+        return super().start()
 
     @override
     def stop(self) -> bool:
         """Cleans up timers and memory buffers."""
-        super().stop()
         self.active_chain = None
-        return True
+        return super().stop()
 
     def set_home_system(self, system_name: str, system_class: WormholeClass = WormholeClass.UNKNOWN) -> WormholeNode:
         """Sets the root/home solar system of the current wormhole chain."""
         if self.active_chain is None:
             self.initialize()
 
-        node = WormholeNode(
-            system_name=system_name,
-            system_class=system_class,
-            custom_name="Home",
-            x=0.0,
-            y=0.0,
-        )
+        node = self.active_chain.nodes.get(system_name)
+        if node is None:
+            node = WormholeNode(
+                system_name=system_name,
+                system_class=system_class,
+                custom_name="Home",
+                x=0.0,
+                y=0.0,
+            )
+            self.active_chain.nodes[system_name] = node
+        else:
+            # Keep scanned signatures and links when an existing system becomes (or stays) home.
+            node.system_class = system_class
+            node.custom_name = "Home"
         self.active_chain.home_system = system_name
-        self.active_chain.nodes[system_name] = node
         self.active_chain.updated_at = time.time()
 
         self.event_bus.publish(
@@ -164,8 +170,43 @@ class WormholeSubsystem(BaseSubsystem):
         self._emit_chain_updated()
         return node
 
+    def _cleanup_orphans(self) -> None:
+        """Removes connections without valid endpoints, and cascades removal of orphaned nodes."""
+        if not self.active_chain:
+            return
+        home = self.active_chain.home_system
+        if home and home in self.active_chain.nodes:
+            # Determine all systems reachable from home system; wormholes can be jumped both ways.
+            reachable = {home}
+            changed = True
+            while changed:
+                changed = False
+                for c in self.active_chain.connections:
+                    for a, b in ((c.source_system, c.target_system), (c.target_system, c.source_system)):
+                        if a in reachable and b not in reachable and b in self.active_chain.nodes:
+                            reachable.add(b)
+                            changed = True
+
+            # Prune unreachable nodes (cascading orphan removal)
+            for node_name in list(self.active_chain.nodes.keys()):
+                if node_name not in reachable:
+                    del self.active_chain.nodes[node_name]
+
+            # Purge connections referencing pruned nodes
+            self.active_chain.connections = [
+                c for c in self.active_chain.connections
+                if c.source_system in reachable and c.target_system in reachable
+            ]
+        else:
+            # No home system: drop connections with missing endpoints
+            valid_nodes = set(self.active_chain.nodes.keys())
+            self.active_chain.connections = [
+                c for c in self.active_chain.connections
+                if c.source_system in valid_nodes and c.target_system in valid_nodes
+            ]
+
     def remove_connection(self, source_system: str, target_system: str) -> bool:
-        """Removes an active connection link between two systems."""
+        """Removes an active connection link between two systems and cleans up orphaned subtrees."""
         if not self.active_chain:
             return False
         before = len(self.active_chain.connections)
@@ -174,13 +215,14 @@ class WormholeSubsystem(BaseSubsystem):
             if not (c.source_system == source_system and c.target_system == target_system)
         ]
         if len(self.active_chain.connections) < before:
+            self._cleanup_orphans()
             self.active_chain.updated_at = time.time()
             self._emit_chain_updated()
             return True
         return False
 
     def remove_system(self, system_name: str) -> bool:
-        """Removes a solar system and all its associated connections from the active chain."""
+        """Removes a solar system and cascades removal of orphaned downstream connections."""
         if not self.active_chain or system_name not in self.active_chain.nodes:
             return False
         if system_name == self.active_chain.home_system:
@@ -193,6 +235,7 @@ class WormholeSubsystem(BaseSubsystem):
             c for c in self.active_chain.connections
             if c.source_system != system_name and c.target_system != system_name
         ]
+        self._cleanup_orphans()
         self.active_chain.updated_at = time.time()
         self._emit_chain_updated()
         return True
@@ -226,23 +269,18 @@ class WormholeSubsystem(BaseSubsystem):
         return eol_ids, expired_ids
 
     def clear_expired_connections(self) -> int:
-        """Removes all connections that have exceeded their lifetime timer."""
+        """Removes all connections that have exceeded their lifetime timer and cascades orphan cleanup."""
         if not self.active_chain:
             return 0
         now = time.time()
         expired = [c for c in self.active_chain.connections if c.expires_at and c.expires_at <= now]
         if not expired:
             return 0
-        expired_targets = {c.target_system for c in expired}
         self.active_chain.connections = [
             c for c in self.active_chain.connections
             if not (c.expires_at and c.expires_at <= now)
         ]
-        # Remove orphaned child nodes that no longer have inbound links
-        for target in expired_targets:
-            has_inbound = any(c.target_system == target for c in self.active_chain.connections)
-            if not has_inbound and target in self.active_chain.nodes and target != self.active_chain.home_system:
-                del self.active_chain.nodes[target]
+        self._cleanup_orphans()
         self.active_chain.updated_at = now
         self._emit_chain_updated()
         return len(expired)
@@ -298,3 +336,39 @@ class WormholeSubsystem(BaseSubsystem):
             "connections_count": len(self.active_chain.connections),
             "updated_at": self.active_chain.updated_at,
         }
+
+    @staticmethod
+    def lookup_system_details(system_name: str) -> dict[str, Any]:
+        """Looks up wormhole class, static exits, and environmental weather."""
+        from core.eve_wormhole_data import lookup_wormhole_system, get_weather_effects
+        data = lookup_wormhole_system(system_name)
+        if not data:
+            return {"class": 0, "statics": [], "weather": None, "effects": {}}
+        wh_class = data.get("class", 0)
+        weather = data.get("weather")
+        effects = get_weather_effects(weather, wh_class) if weather else {}
+        return {
+            "class": wh_class,
+            "statics": data.get("statics", []),
+            "weather": weather,
+            "effects": effects,
+        }
+
+    @staticmethod
+    def lookup_statics(system_name: str) -> list[str]:
+        """Returns static wormhole exit codes for a given J-system."""
+        details = WormholeSubsystem.lookup_system_details(system_name)
+        return details.get("statics", [])
+
+    @staticmethod
+    def lookup_weather(system_name: str) -> tuple[str | None, int, dict[str, float]]:
+        """Returns (weather_name, wh_class, effects_multiplier_dict)."""
+        details = WormholeSubsystem.lookup_system_details(system_name)
+        return details.get("weather"), details.get("class", 0), details.get("effects", {})
+
+    @staticmethod
+    def lookup_wormhole_type(code: str) -> dict[str, Any] | None:
+        """Returns canonical properties (dest, max mass, jump mass, lifetime) for a wormhole type."""
+        from core.eve_wormhole_data import WORMHOLE_TYPES
+        return WORMHOLE_TYPES.get(code.strip().upper())
+

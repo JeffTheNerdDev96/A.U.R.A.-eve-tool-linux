@@ -3,6 +3,9 @@
 # Adaptive Underworld Recon Array (A.U.R.A.)
 # Copyright (C) 2026 JeffTheNerdDev96
 #
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 JeffTheNerdDev96
+#
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Affero General Public License as published by
 # the Free Software Foundation, either version 3 of the License, or
@@ -36,7 +39,7 @@ import xml.etree.ElementTree as ET
 from dataclasses import replace
 from typing import Callable
 
-from version import VERSION
+from core.version import VERSION
 from core.error_handler import AURAErrorCode, log_diagnostic_error, log_soft_failure
 from core.eve_data import lookup_ship
 from core.lifecycle import XMPP_JOIN_MS

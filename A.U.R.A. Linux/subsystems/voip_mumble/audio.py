@@ -3,6 +3,9 @@
 # Adaptive Underworld Recon Array (A.U.R.A.)
 # Copyright (C) 2026 JeffTheNerdDev96
 #
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 JeffTheNerdDev96
+#
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Affero General Public License as published by
 # the Free Software Foundation, either version 3 of the License, or
@@ -297,16 +300,23 @@ class QtAudioEngine(QObject):
             try:
                 written = sink_device.write(frame[:_FRAME_BYTES])
             except Exception:
+                self._playback_queue.appendleft(frame)
                 break
             if written is None:
+                self._playback_queue.appendleft(frame)
                 break
             try:
                 written = int(written)
             except Exception:
+                self._playback_queue.appendleft(frame)
                 break
             if written <= 0:
                 self._playback_queue.appendleft(frame)
                 break
+            # Decoded packets can span multiple frames; QIODevice writes may
+            # also be partial. Keep all bytes the sink has not accepted.
+            if written < len(frame):
+                self._playback_queue.appendleft(frame[written:])
             free -= written
             try:
                 self.inbound_level.emit(self._frame_peak_level(frame))

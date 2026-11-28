@@ -3,6 +3,9 @@
 # Adaptive Underworld Recon Array (A.U.R.A.)
 # Copyright (C) 2026 JeffTheNerdDev96
 #
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 JeffTheNerdDev96
+#
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Affero General Public License as published by
 # the Free Software Foundation, either version 3 of the License, or
@@ -40,28 +43,25 @@ VOIP_CONNECT_TIMEOUT_SEC = 30
 
 
 def cleanup_temp_files(*, purge_bytecode: bool = False) -> None:
-    """
-    Purges stale non-crash logs and orphaned temp artifacts.
-    
-    """
+    """Delete logs older than 3 days (never crash.log) and optional stale bytecode."""
     if purge_bytecode:
-        pc = Path(get_app_root()) / "__pycache__"
-        if pc.exists():
+        bytecode = Path(get_app_root()) / "__pycache__"
+        if bytecode.exists():
             try:
-                shutil.rmtree(pc, ignore_errors=True)
+                shutil.rmtree(bytecode, ignore_errors=True)
             except OSError:
                 pass
 
     log_dir = Path(get_logs_dir())
     if not log_dir.exists():
         return
-    now = time.time()
+    cutoff = time.time() - (3 * 86400)
     try:
         for entry in log_dir.iterdir():
             if not entry.is_file() or not entry.name.endswith(".log") or entry.name == "crash.log":
                 continue
             try:
-                if entry.stat().st_mtime < now - (3 * 86400):
+                if entry.stat().st_mtime < cutoff:
                     entry.unlink(missing_ok=True)
             except OSError:
                 pass
@@ -100,12 +100,18 @@ def shutdown_application(window: Any | None = None) -> None:
             _log_shutdown_error(exc, "shutdown: _intel_expire_timer")
 
         # Stop tab-level timers
-        for tab_attr, timer_attr in (("anokis_tab", "poll_timer"), ("map_tab", "_prune_timer")):
+        for tab_attr, timer_attr in (
+            ("anokis_tab", "poll_timer"),
+            ("map_tab", "_prune_timer"),
+            ("combat_tab", "_timer"),
+        ):
             try:
                 tab_widget = getattr(window, tab_attr, None)
                 if tab_widget is not None:
                     timer = getattr(tab_widget, timer_attr, None)
                     if timer is not None and hasattr(timer, "stop"):
+                        if hasattr(timer, "isActive") and not timer.isActive():
+                            continue
                         timer.stop()
             except Exception as exc:
                 _log_shutdown_error(exc, f"shutdown: {tab_attr}.{timer_attr}")
@@ -179,6 +185,8 @@ def shutdown_application(window: Any | None = None) -> None:
             "map_subsystem",
             "fleet_comp_subsystem",
             "wormhole_subsystem",
+            "combat_subsystem",
+            "utilities_subsystem",
             "xmpp_subsystem",
             "voip_subsystem",
             "fitting_subsystem",

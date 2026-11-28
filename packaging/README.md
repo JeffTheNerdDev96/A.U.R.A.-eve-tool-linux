@@ -42,14 +42,14 @@ Ubuntu / Debian host:
 
 ```bash
 sudo apt install dpkg-dev debhelper
-./packaging/ubuntu/build_deb.sh        # -> dist/aura-eve-tool_0.6.0~alpha.4_all.deb
+./packaging/ubuntu/build_deb.sh        # -> dist/aura-eve-tool_1.0~beta_all.deb
 ```
 
 Fedora / RHEL host:
 
 ```bash
 sudo dnf install rpm-build
-./packaging/fedora/build_rpm.sh        # -> dist/aura-eve-tool-0.6.0-0.4.alpha.fcXX.noarch.rpm
+./packaging/fedora/build_rpm.sh        # -> dist/aura-eve-tool-1.0-0.1.beta.fcXX.noarch.rpm
 ```
 
 Both (where the toolchain exists):

@@ -3,6 +3,9 @@
 # Adaptive Underworld Recon Array (A.U.R.A.)
 # Copyright (C) 2026 JeffTheNerdDev96
 #
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 JeffTheNerdDev96
+#
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Affero General Public License as published by
 # the Free Software Foundation, either version 3 of the License, or
@@ -171,7 +174,13 @@ def load_install_profile(path: str | None = None) -> HardwareProfile | None:
         if not isinstance(profiles, list) or not profiles:
             return None
         return data
-    except Exception:
+    except (OSError, json.JSONDecodeError) as exc:
+        from core.error_handler import log_soft_failure
+        log_soft_failure("load_install_profile", exc)
+        return None
+    except Exception as exc:
+        from core.error_handler import log_soft_failure
+        log_soft_failure("load_install_profile", exc)
         return None
 
 

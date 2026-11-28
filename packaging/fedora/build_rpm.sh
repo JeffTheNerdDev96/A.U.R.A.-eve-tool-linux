@@ -15,20 +15,28 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "${HERE}/../.." && pwd)"
 SRC="${ROOT}/A.U.R.A. Linux"
 
-if [ ! -f "${SRC}/version.py" ]; then
+if [ ! -f "${SRC}/core/version.py" ]; then
     echo "[X] Source tree not found at: ${SRC}" >&2
     exit 1
 fi
 
-VER="$(grep -oP 'VERSION\s*=\s*"\K[^"]+' "${SRC}/version.py")"
+VER="$(grep -oP 'VERSION\s*=\s*"\K[^"]+' "${SRC}/core/version.py")"
+# v1.0-beta -> Version=1.0  Release=0.1.beta
+# v1.0-beta.2 -> Version=1.0  Release=0.2.beta
 # v0.6.0-alpha.4 -> Version=0.6.0  Release=0.4.alpha
-BASE="$(printf '%s' "${VER}" | sed -E 's/^v//; s/-alpha\./~alpha./; s/-/./g')"
+BASE="$(printf '%s' "${VER}" | sed -E 's/^v//; s/-(alpha|beta|rc)\./~\1./; s/-(alpha|beta|rc)$/~\1/; s/-/./g')"
 RPMVER="${BASE%%~*}"
 if [ "${BASE}" = "${RPMVER}" ]; then
     RPMREL="1"
 else
-    ALPHA_NUM="$(printf '%s' "${BASE}" | sed -E 's/.*alpha\.//')"
-    RPMREL="0.${ALPHA_NUM}.alpha"
+    PRE="${BASE#*~}"
+    PRE_TAG="${PRE%%.*}"
+    if [ "${PRE}" = "${PRE_TAG}" ]; then
+        RPMREL="0.1.${PRE_TAG}"
+    else
+        PRE_NUM="${PRE#*.}"
+        RPMREL="0.${PRE_NUM}.${PRE_TAG}"
+    fi
 fi
 
 TOP="${HERE}/rpmbuild"

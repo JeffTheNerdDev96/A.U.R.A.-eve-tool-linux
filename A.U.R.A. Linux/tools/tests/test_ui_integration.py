@@ -46,23 +46,27 @@ def test_ui():
     window = MainWindow()
     assert window is not None
     assert hasattr(window, "intel_subsystem")
+    assert hasattr(window, "combat_subsystem")
     assert hasattr(window, "dscan_subsystem")
-    assert hasattr(window, "map_subsystem")
     assert hasattr(window, "fleet_comp_subsystem")
+    assert hasattr(window, "map_subsystem")
     assert hasattr(window, "wormhole_subsystem")
+    assert hasattr(window, "utilities_subsystem")
+    assert hasattr(window, "fitting_subsystem")
     assert hasattr(window, "xmpp_subsystem")
     assert hasattr(window, "voip_subsystem")
-    assert hasattr(window, "fitting_subsystem")
     assert hasattr(window, "ai_subsystem")
 
-    # Verify 9 tabs in exact sequence
-    assert window.tabs.count() == 9
+    # Verify 11 canonical tabs in exact sequence
+    assert window.tabs.count() == 11
     expected_tabs = [
         "Live Intel Radar",
+        "Combat & Threat HUD",
         "D-Scan",
         "Composition",
         "Map",
         "Anokis",
+        "Utilities",
         "Fitting",
         "XMPP",
         "VOIP",
@@ -72,12 +76,21 @@ def test_ui():
         actual_title = window.tabs.tabText(idx)
         assert actual_title == expected_title, f"Tab {idx} expected '{expected_title}', got '{actual_title}'"
 
-    print(" -> MainWindow initialized and all 9 tabs verified in exact sequence!")
+    print(" -> MainWindow initialized and all 11 tabs verified in exact canonical sequence!")
 
     window._simulate_test_ping()
     assert window.intel_list.count() >= 1
     assert window.map_tab._intel_by_system
     print(" -> Intel EventBus radar + map overlay path passed!")
+
+    # Test Combat Tab
+    combat_tab = window.combat_tab
+    assert combat_tab is not None
+    assert hasattr(combat_tab, "combat_subsystem")
+    assert combat_tab.combat_subsystem is window.combat_subsystem
+    combat_tab._on_inject_simulation()
+    assert combat_tab.feed_table.rowCount() > 0
+    print(" -> CombatTabWidget (Combat & Threat HUD) integration test passed!")
 
     # Test D-Scan Tab
     dscan_tab = window.dscan_tab
@@ -124,6 +137,20 @@ def test_ui():
     assert anokis_tab is not None
     assert hasattr(anokis_tab, "wh_subsystem")
     print(" -> WormholeTabWidget (Anokis) integration test passed!")
+
+    # Test Utilities Tab
+    utilities_tab = window.utilities_tab
+    assert utilities_tab is not None
+    assert hasattr(utilities_tab, "util_subsystem")
+    assert utilities_tab.util_subsystem is window.utilities_subsystem
+    utilities_tab.cargo_input.setPlainText("Tritanium\t100000\tMinerals\nHeavy Missile Launcher II\t2\tMissiles")
+    utilities_tab._on_appraise_cargo()
+    assert "ISK" in utilities_tab.cargo_summary_lbl.text()
+    utilities_tab._on_calculate_reproc()
+    assert utilities_tab.reproc_table.rowCount() > 0
+    utilities_tab._on_calculate_pi()
+    assert utilities_tab.pi_tree_widget.rowCount() > 0
+    print(" -> UtilitiesTabWidget (Utilities) integration test passed!")
 
     xmpp_tab = window.xmpp_tab
     assert xmpp_tab is not None

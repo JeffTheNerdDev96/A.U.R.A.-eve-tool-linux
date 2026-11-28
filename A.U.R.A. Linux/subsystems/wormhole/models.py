@@ -3,6 +3,9 @@
 # Adaptive Underworld Recon Array (A.U.R.A.)
 # Copyright (C) 2026 JeffTheNerdDev96
 #
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 JeffTheNerdDev96
+#
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Affero General Public License as published by
 # the Free Software Foundation, either version 3 of the License, or
@@ -66,6 +69,7 @@ class LifetimeState(StrEnum):
     STABLE = "Stable (>24h or >4h depending on type)"
     END_OF_LIFE = "End of Life (<4h remaining)"
     CRITICAL = "Critical / Imminent Collapse"
+    NO_TIMER = "No Timer"
 
 
 class SignatureGroup(StrEnum):

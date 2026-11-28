@@ -3,6 +3,9 @@
 # Adaptive Underworld Recon Array (A.U.R.A.)
 # Copyright (C) 2026 JeffTheNerdDev96
 #
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 JeffTheNerdDev96
+#
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Affero General Public License as published by
 # the Free Software Foundation, either version 3 of the License, or
@@ -24,7 +27,7 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List, Optional
 
-from PyQt6.QtCore import Qt, pyqtSignal, QSize
+from PyQt6.QtCore import Qt, pyqtSignal, QSize, QTimer
 from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
@@ -472,7 +475,11 @@ class FittingLabWidget(QWidget):
         self.mod_search = QLineEdit()
         self.mod_search.setPlaceholderText("Search modules…")
         self.mod_search.setFixedHeight(28)
-        self.mod_search.textChanged.connect(self._refresh_module_list)
+        self._search_debounce_timer = QTimer(self)
+        self._search_debounce_timer.setSingleShot(True)
+        self._search_debounce_timer.setInterval(250)
+        self._search_debounce_timer.timeout.connect(self._refresh_module_list)
+        self.mod_search.textChanged.connect(lambda: self._search_debounce_timer.start(250))
         ll.addWidget(self.mod_search)
         self.mod_slot_filter = QComboBox()
         self.mod_slot_filter.addItems(["All slots", "High", "Mid", "Low", "Rig"])
@@ -891,12 +898,13 @@ class FittingLabWidget(QWidget):
     def current_eft(self) -> str:
         hull = self.hull_combo.currentText().strip() or "Unknown"
         fname = self.fit_name_edit.text().strip() or "Custom Fit"
+        # EFT racks are positional, so an empty rack keeps a placeholder line.
         blocks = [
             f"[{hull}, {fname}]",
-            "\n".join(self._slot_names("low")),
-            "\n".join(self._slot_names("mid")),
-            "\n".join(self._slot_names("high")),
-            "\n".join(self._slot_names("rig")),
+            "\n".join(self._slot_names("low")) or "[Empty Low slot]",
+            "\n".join(self._slot_names("mid")) or "[Empty Med slot]",
+            "\n".join(self._slot_names("high")) or "[Empty High slot]",
+            "\n".join(self._slot_names("rig")) or "[Empty Rig slot]",
             "\n".join(self._slot_names("sub")),
             "\n".join(self.drones),
             "\n".join(self.cargo),
@@ -1084,6 +1092,21 @@ class FittingLabWidget(QWidget):
             QMessageBox.warning(self, "Fitting", "Could not parse EFT text.")
             return
         self._fill_from_parsed(parsed)
+
+    def load_eft_string(self, text: str) -> bool:
+        """Parses and loads an EFT formatted string into the fitting slots."""
+        if not text or not text.strip():
+            return False
+        parsed = FittingParser.parse(text)
+        if not parsed or parsed.get("error"):
+            return False
+        self._fill_from_parsed(parsed)
+        return True
+
+    @property
+    def fit_text(self):
+        """Compatibility property for external exporters."""
+        return self.eft_edit
 
     def _export_eft_file(self):
         text = self.current_eft()

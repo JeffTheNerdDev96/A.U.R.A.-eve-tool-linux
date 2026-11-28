@@ -3,6 +3,9 @@
 # Adaptive Underworld Recon Array (A.U.R.A.)
 # Copyright (C) 2026 JeffTheNerdDev96
 #
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 JeffTheNerdDev96
+#
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Affero General Public License as published by
 # the Free Software Foundation, either version 3 of the License, or
@@ -20,9 +23,9 @@
 Subsystem Service Layer for Local Neural Core & GGUF Inference.
 """
 
-from typing import override
+from typing import List, override
 from core.base_subsystem import BaseSubsystem
-from core.events import InferenceStreamTokenEvent, InferenceCompletedEvent
+from core.events import InferenceCompletedEvent
 from .engine import UnifiedInferenceEngine
 from .ingestion import DocumentParser, ImagePreprocessor
 from .models import InferenceRequest, InferenceResult
@@ -43,14 +46,12 @@ class AISubsystem(BaseSubsystem):
 
     @override
     def start(self) -> bool:
-        super().start()
-        return True
+        return super().start()
 
     @override
     def stop(self) -> bool:
         self.engine.unload_model()
-        super().stop()
-        return True
+        return super().stop()
 
     def generate_response(self, request: InferenceRequest) -> InferenceResult:
         """Runs inference generation, emitting token events and completion event."""
@@ -69,10 +70,6 @@ class AISubsystem(BaseSubsystem):
             if chunk_type == "token":
                 tok = chunk.get("text", chunk.get("token", ""))
                 tokens.append(tok)
-                self.event_bus.publish(InferenceStreamTokenEvent(
-                    request_id=request.request_id,
-                    token=tok
-                ))
             elif chunk_type == "done":
                 tokens_per_sec = float(chunk.get("tokens_per_sec", chunk.get("tok_sec", 0.0)))
                 total_tokens = int(chunk.get("tokens_generated", chunk.get("total_tokens", len(tokens))))

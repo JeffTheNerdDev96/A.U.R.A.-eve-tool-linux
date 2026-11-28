@@ -34,10 +34,17 @@ TEST_SCRIPTS = [
     os.path.join(_THIS_DIR, "tests", "test_all_subsystems.py"),
     os.path.join(_THIS_DIR, "tests", "test_ui_integration.py"),
     os.path.join(_THIS_DIR, "tests", "test_lifecycle_and_memory.py"),
+    os.path.join(_THIS_DIR, "tests", "test_audit_fixes_regression.py"),
+    os.path.join(_THIS_DIR, "tests", "test_audit_fixes_m4_adversarial.py"),
+    os.path.join(_THIS_DIR, "tests", "test_feed_filter.py"),
     os.path.join(_THIS_DIR, "tests", "test_fitting_dogma.py"),
     os.path.join(_THIS_DIR, "tests", "test_fleet_comp_parse.py"),
-    os.path.join(_THIS_DIR, "tests", "test_feed_filter.py"),
     os.path.join(_THIS_DIR, "tests", "test_map_intel_expiration.py"),
+    os.path.join(_THIS_DIR, "tests", "test_e2e_opaque_box.py"),
+    os.path.join(_THIS_DIR, "tests", "test_parser_regressions.py"),
+    os.path.join(_THIS_DIR, "tests", "test_search_lifecycle_regressions.py"),
+    os.path.join(_THIS_DIR, "tests", "test_tier5_adversarial_hardening.py"),
+    os.path.join(_THIS_DIR, "tests", "test_tier5_concurrency_stress_hardening.py"),
 ]
 
 
@@ -55,9 +62,6 @@ def main() -> int:
 
     for script in TEST_SCRIPTS:
         name = os.path.relpath(script, _APP_ROOT)
-        if not os.path.isfile(script):
-            print(f" -> [SKIPPED] {name} (script not present)")
-            continue
         try:
             res = subprocess.run([_PYTHON_EXE, script], cwd=_APP_ROOT, env=env, timeout=120)
             if res.returncode == 0:

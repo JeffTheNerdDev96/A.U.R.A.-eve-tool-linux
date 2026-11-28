@@ -39,14 +39,11 @@ import sys
 from typing import Any, Dict, List, Optional, Tuple
 
 from core.config import config
-from core.error_handler import AURAErrorCode, log_diagnostic_error
-from core.paths import get_app_root
 from .profile import (
     apply_install_mask,
     gpu_strategy_label,
     load_install_profile,
     standby_label,
-    summarize_devices,
     DeviceMap,
     HardwareProfile,
 )

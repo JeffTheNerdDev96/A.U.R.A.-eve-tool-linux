@@ -3,6 +3,9 @@
 # Adaptive Underworld Recon Array (A.U.R.A.)
 # Copyright (C) 2026 JeffTheNerdDev96
 #
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 JeffTheNerdDev96
+#
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Affero General Public License as published by
 # the Free Software Foundation, either version 3 of the License, or
@@ -18,26 +21,27 @@
 # ==============================================================================
 """
 A.U.R.A. Tactical Desktop Interface (PyQt6).
+
 Adaptive Underworld Recon Array (Angel Cartel Cybernetics Division).
-Integrated Tactical Tools:
-- Live EVE Online Chat Log Tailer & Intel Radar Stream
-- D-Scan Fleet Analyzer (Fleet breakdown & threat ranking)
-- Fitting Lab & Optimizer (EFT format parsing & role-based AI fitting review)
-- Multiformat Screenshot & Document Ingestion
-- Dual Intel & AMD NPU Hardware Acceleration Telemetry
-- Automated Real-Time Threat Response Matrix
+
+Integrated tactical tools:
+- Live EVE Online chat log tailer & Live Intel Radar stream
+- D-Scan fleet analyzer (fleet breakdown and threat ranking)
+- Fitting Lab & Optimizer (EFT parsing and role-based AI fitting review)
+- Multiformat screenshot & document ingestion
+- Dual Intel & AMD NPU hardware acceleration telemetry
+- Automated real-time threat response matrix
+
+MainWindow owns the chrome, tabs, and tray icon; WorkerThread bridges the Qt UI to
+UnifiedInferenceEngine.generate_stream; closeEvent/run_app delegate ordered shutdown to
+core.lifecycle.shutdown_application.
 """
-# Responsibilities:
-# - MainWindow shell: chrome, tabs (Intel, Fitting, Map, Composition, Chat), tray icon
-# - WorkerThread bridges Qt UI to UnifiedInferenceEngine.generate_stream
-# - Modal analyzers (D-Scan, Fitting, Intel batch) and attachment ingestion entry points
-# - closeEvent / run_app delegate ordered shutdown to lifecycle.shutdown_application
-import sys
-import os
-import time
-import re
 import gc
-from typing import List, Dict, Any, Optional
+import os
+import re
+import sys
+import time
+from typing import Any, Dict, List, Optional
 
 from PyQt6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
@@ -69,6 +73,8 @@ from core.events import (
 from core.input_safety import escape_html, safe_display_text, clamp_text
 from subsystems.intel import IntelSubsystem
 from subsystems.dscan import DScanSubsystem
+from subsystems.combat import CombatSubsystem
+from subsystems.utilities import UtilitiesSubsystem
 from subsystems.map import MapSubsystem
 from subsystems.fleet_comp import FleetCompSubsystem
 from subsystems.wormhole import WormholeSubsystem
@@ -76,11 +82,13 @@ from subsystems.xmpp_chat import XMPPChatSubsystem
 from subsystems.voip_mumble import VOIPMumbleSubsystem
 from subsystems.fitting import FittingSubsystem
 from subsystems.ai import AISubsystem
+from ui.tabs.combat_tab import CombatTabWidget
 from ui.tabs.dscan_tab import DScanTabWidget
 from ui.tabs.fitting_tab import FittingLabWidget
 from ui.tabs.map_tab import MapTabWidget
 from ui.tabs.composition_tab import CompositionTabWidget
 from ui.tabs.wormhole_tab import WormholeTabWidget
+from ui.tabs.utilities_tab import UtilitiesTabWidget
 from ui.tabs.xmpp_tab import XMPPTabWidget
 from ui.tabs.voip_tab import VOIPTabWidget
 from ui.theme import (
@@ -96,14 +104,16 @@ from ui.theme import (
 
 _TAB_MIN_SIZES = {
     0: (420, 480),   # Live Intel Radar
-    1: (780, 520),   # D-Scan
-    2: (960, 620),   # Composition
-    3: (720, 500),   # Map
-    4: (960, 620),   # Anokis
-    5: (960, 620),   # Fitting
-    6: (800, 560),   # XMPP
-    7: (860, 580),   # VOIP
-    8: (480, 500),   # A.U.R.A. Chat
+    1: (860, 560),   # Combat & Threat HUD
+    2: (780, 520),   # D-Scan
+    3: (960, 620),   # Composition
+    4: (720, 500),   # Map
+    5: (960, 620),   # Anokis
+    6: (900, 580),   # Utilities
+    7: (960, 620),   # Fitting
+    8: (800, 560),   # XMPP
+    9: (860, 580),   # VOIP
+    10: (480, 500),  # A.U.R.A. Chat
 }
 
 
@@ -198,8 +208,8 @@ class RadarOptionsDialog(QDialog):
         super().__init__(parent or main_window)
         self.main_window = main_window
         self.setWindowTitle("A.U.R.A. — Live Intel Radar Options")
-        self.resize(580, 520)
-        self.setMinimumSize(480, 420)
+        self.resize(580, 560)
+        self.setMinimumSize(480, 460)
         self.setStyleSheet(dialog_stylesheet())
         self._init_ui()
 
@@ -297,6 +307,28 @@ class RadarOptionsDialog(QDialog):
         self.custom_channel_edit.setText(self.main_window.custom_channel_edit.text())
         self.custom_channel_edit.textChanged.connect(self._on_custom_patterns_changed)
         log_layout.addWidget(self.custom_channel_edit)
+
+        multibox_row = QHBoxLayout()
+        multibox_row.setSpacing(8)
+        multibox_lbl = QLabel("Multibox Clients:")
+        multibox_lbl.setFixedWidth(115)
+        multibox_lbl.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px; font-weight: bold;")
+        multibox_row.addWidget(multibox_lbl)
+
+        self.multibox_clients_spin = QSpinBox()
+        self.multibox_clients_spin.setFixedHeight(30)
+        self.multibox_clients_spin.setFixedWidth(70)
+        self.multibox_clients_spin.setRange(1, 32)
+        self.multibox_clients_spin.setValue(self.main_window.multibox_clients_spin.value())
+        self.multibox_clients_spin.setToolTip("Maximum concurrent active EVE Online client gamelogs tailed simultaneously for combat DPS and session tracking. Defaults to 4.")
+        self.multibox_clients_spin.valueChanged.connect(self._sync_multibox_clients)
+        multibox_row.addWidget(self.multibox_clients_spin)
+
+        multibox_desc = QLabel("(Max concurrent EVE gamelog tails; defaults to 4)")
+        multibox_desc.setStyleSheet(f"color: {TEXT_HINT}; font-size: 11px;")
+        multibox_row.addWidget(multibox_desc, stretch=1)
+        log_layout.addLayout(multibox_row)
+
         layout.addWidget(log_group)
 
         # 3. Proximity & Notification Alerts Section
@@ -386,6 +418,9 @@ class RadarOptionsDialog(QDialog):
 
     def _sync_jump_range(self, val: int):
         self.main_window.jump_range_spin.setValue(val)
+
+    def _sync_multibox_clients(self, val: int):
+        self.main_window.multibox_clients_spin.setValue(val)
 
     def _sync_in_range_only(self, checked: bool):
         self.main_window.in_range_only_cb.setChecked(checked)
@@ -493,9 +528,7 @@ class CreditsDialog(QDialog):
           <h3 style="{h}">Neural Model &amp; Local Inference Stack</h3>
           <ul>
             <li><a href="https://huggingface.co/microsoft/Phi-4-mini-instruct" style="{link}">Microsoft Phi-4 Mini Instruct</a>
-            — bundled 3.8B multilingual reasoning model, Q4_K_M GGUF runtime default (Microsoft Research).</li>
-            <li><a href="https://huggingface.co/JeffTheNerdDev96/AURA-Eve-Tactical-Instruct-3.8B" style="{link}">AURA-Eve-Tactical-Instruct-3.8B</a>
-            — planned fine-tuned tactical weights for New Eden doctrine and combat analysis; not the current default (JeffTheNerdDev96).</li>
+            — bundled 3.8B local support model (Q4_K_M GGUF) powering A.U.R.A.'s offline EVE Online copilot companion (Microsoft Research).</li>
             <li><a href="https://github.com/ggerganov/llama.cpp" style="{link}">llama.cpp (Georgi Gerganov)</a>
             — core GGUF tensor runtime, SIMD AVX2/AVX-512 vector math, and Q4_K_M quantization.</li>
             <li><a href="https://github.com/abetlen/llama-cpp-python" style="{link}">llama-cpp-python (Andrei Betlen)</a>
@@ -509,25 +542,25 @@ class CreditsDialog(QDialog):
           <ul>
             <li><a href="https://www.intel.com/content/www/us/en/developer/tools/openvino-toolkit/overview.html" style="{link}">Intel OpenVINO Toolkit</a>
             — Intel NPU (AI Boost Level Zero) and Intel Arc / Iris Xe GPU compute pipelines (Intel Corporation).</li>
-            <li><a href="https://onnxruntime.ai" style="{link}">ONNX Runtime</a>
-            — AMD Ryzen AI NPU (XDNA) and CPU/GPU neural acceleration (Microsoft &amp; AMD).</li>
-            <li><a href="https://developer.nvidia.com/cuda-toolkit" style="{link}">NVIDIA CUDA Toolkit (12.x)</a> — dedicated GeForce / RTX / Quadro GPU VRAM layer offloading (NVIDIA Corporation).</li>
-            <li><a href="https://www.khronos.org/vulkan/" style="{link}">Khronos Vulkan 1.3</a> — cross-vendor compute shader pipeline for AMD Radeon (RADV), Intel Arc (ANV), and integrated APUs (Khronos Group &amp; LunarG).</li>
-            <li><a href="https://github.com/tesseract-ocr/tesseract" style="{link}">Tesseract OCR</a> — local optical character recognition for screenshot and killmail parsing (Ray Smith &amp; Tesseract OCR contributors).</li>
+            <li><a href="https://onnxruntime.ai" style="{link}">ONNX Runtime DirectML</a>
+            — AMD Ryzen AI NPU (XDNA) and DirectML neural acceleration (Microsoft &amp; AMD).</li>
+            <li><a href="https://developer.nvidia.com/cuda-toolkit" style="{link}">NVIDIA CUDA Toolkit (12.4+)</a> — dedicated GeForce / RTX / Quadro GPU VRAM layer offloading (NVIDIA Corporation).</li>
+            <li><a href="https://www.khronos.org/vulkan/" style="{link}">Khronos Vulkan 1.3</a> — cross-vendor compute shader pipeline for AMD Radeon, Intel Arc, and integrated APUs (Khronos Group &amp; LunarG).</li>
+            <li><a href="https://learn.microsoft.com/en-us/uwp/api/windows.media.ocr" style="{link}">Microsoft Windows Media OCR</a> — hardware-accelerated local optical character recognition for screenshot and killmail parsing (Microsoft Corporation).</li>
           </ul>
 
-          <h3 style="{h}">Packaging &amp; Runtime Toolchains</h3>
+          <h3 style="{h}">Installer, Packaging &amp; Runtime Toolchains</h3>
           <ul>
-            <li><a href="https://pyinstaller.org/" style="{link}">PyInstaller</a> — optional self-contained Linux bundle and launcher freezing (David Cortesi, Martin Zibricky, Hartmut Goebel, et al.).</li>
-            <li><a href="https://www.debian.org/doc/debian-policy/" style="{link}">Debian Policy &amp; debhelper</a> — source package and <code>.deb</code> pipeline for Ubuntu / Debian (Debian Project).</li>
-            <li><a href="https://rpm.org/" style="{link}">RPM Package Manager</a> — <code>.spec</code> and <code>.rpm</code> pipeline for Fedora / RHEL (RPM &amp; Fedora Project).</li>
-            <li><a href="https://www.freedesktop.org/wiki/Specifications/" style="{link}">FreeDesktop.org Specifications</a> — XDG Base Directory and Desktop Entry standards (FreeDesktop.org).</li>
-            <li><a href="https://wayland.freedesktop.org/" style="{link}">Wayland &amp; X.Org (XCB)</a> — native display server integration with automatic fallback (Wayland / X.Org Foundation).</li>
+            <li><a href="https://pyinstaller.org/" style="{link}">PyInstaller</a> — Windows standalone executable (<code>AURA_Setup.exe</code>) and launcher stub freezing (David Cortesi, Martin Zibricky, Hartmut Goebel, et al.).</li>
+            <li><a href="https://github.com/indygreg/python-build-standalone" style="{link}">python-build-standalone (Gregory Szorc)</a> — self-contained, relocatable CPython 3.12.14 distribution builds.</li>
+            <li><a href="https://www.nuget.org/packages/python" style="{link}">NuGet CPython Distribution</a> — fallback clean CPython 3.12 64-bit runtime archive (Python Software Foundation).</li>
+            <li><a href="https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist" style="{link}">Microsoft Visual C++ Redistributable</a> — C/C++ native runtime libraries (<code>msvcp140.dll</code>, <code>vcruntime140.dll</code>) bundled for standalone isolation (Microsoft Corporation).</li>
+            <li><a href="https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool" style="{link}">PowerShell Authenticode &amp; Signtool</a> — code signing engine for binary verification and launcher integrity (Microsoft Corporation).</li>
           </ul>
 
           <h3 style="{h}">Python Core Libraries &amp; Dependencies</h3>
           <ul>
-            <li><a href="https://www.python.org" style="{link}">Python</a> — application runtime environment (Python Software Foundation; Python 3.12+).</li>
+            <li><a href="https://www.python.org" style="{link}">Python</a> — application runtime environment (Python Software Foundation; Python 3.12.14).</li>
             <li><a href="https://www.riverbankcomputing.com/software/pyqt/" style="{link}">PyQt6</a>
             — graphical user interface framework (Riverbank Computing Ltd &amp; The Qt Company; Qt 6.7+).</li>
             <li><a href="https://numpy.org" style="{link}">NumPy</a> — numerical array and vector mathematics (NumPy Developers).</li>
@@ -535,8 +568,8 @@ class CreditsDialog(QDialog):
             — real-time CPU, RAM, GPU, and process telemetry.</li>
             <li><a href="https://python-pillow.org" style="{link}">Pillow</a>
             — multimodal screenshot resizing, format conversion, and image preprocessing (Alex Clark &amp; Pillow Contributors).</li>
-            <li><a href="https://github.com/tesseract-ocr/tesseract" style="{link}">Tesseract OCR</a>
-            — screenshot optical character recognition via pytesseract (Ray Smith &amp; Tesseract OCR contributors).</li>
+            <li><a href="https://github.com/madmaze/pytesseract" style="{link}">pytesseract &amp; Tesseract OCR</a>
+            — local optical character recognition for tactical screenshot analysis (Tesseract OCR contributors).</li>
             <li><a href="https://github.com/py-pdf/pypdf" style="{link}">pypdf</a> — tactical PDF briefing document ingestion (py-pdf team).</li>
             <li><a href="https://github.com/python-openxml/python-docx" style="{link}">python-docx</a> — Microsoft Word document ingestion (Steve Canny).</li>
             <li><a href="https://openpyxl.readthedocs.io" style="{link}">openpyxl</a> — tactical spreadsheet (.xlsx) data ingestion (Eric Gazoni, Charlie Clark).</li>
@@ -607,6 +640,12 @@ class MainWindow(QMainWindow):
         self.fitting_subsystem = FittingSubsystem()
         self.fitting_subsystem.initialize()
         self.fitting_subsystem.start()
+        self.combat_subsystem = CombatSubsystem()
+        self.combat_subsystem.initialize()
+        self.combat_subsystem.start()
+        self.utilities_subsystem = UtilitiesSubsystem()
+        self.utilities_subsystem.initialize()
+        self.utilities_subsystem.start()
         self.ai_subsystem = AISubsystem()
         self.ai_subsystem.initialize()
         self.ai_subsystem.start()
@@ -654,10 +693,15 @@ class MainWindow(QMainWindow):
         # Set window icon
         this_dir = os.path.dirname(os.path.abspath(__file__))
         icon_candidates = [
+            os.path.join(this_dir, "..", "assets", "brand", "app_icon.ico"),
+            os.path.join(this_dir, "..", "assets", "brand", "app_icon.png"),
             os.path.join(this_dir, "app_icon.ico"),
             os.path.join(this_dir, "..", "app_icon.ico"),
+            os.path.join(getattr(sys, "_MEIPASS", ""), "assets", "brand", "app_icon.ico"),
             os.path.join(getattr(sys, "_MEIPASS", ""), "app_icon.ico"),
+            os.path.join(os.path.dirname(sys.executable), "assets", "brand", "app_icon.ico"),
             os.path.join(os.path.dirname(sys.executable), "app_icon.ico"),
+            os.path.join(os.getcwd(), "assets", "brand", "app_icon.ico"),
             os.path.join(os.getcwd(), "app_icon.ico"),
         ]
         for ip in icon_candidates:
@@ -931,6 +975,10 @@ class MainWindow(QMainWindow):
 
         self.custom_channel_edit = QLineEdit()
         self.custom_channel_edit.setText(config.custom_intel_channels)
+        self._custom_channel_debounce_timer = QTimer(self)
+        self._custom_channel_debounce_timer.setSingleShot(True)
+        self._custom_channel_debounce_timer.setInterval(250)
+        self._custom_channel_debounce_timer.timeout.connect(self._on_debounced_custom_filter_text_changed)
         self.custom_channel_edit.textChanged.connect(self._on_custom_filter_text_changed)
 
         self.auto_response_cb = QCheckBox("⚡ A.U.R.A. Auto-Respond to Critical Threats")
@@ -946,6 +994,11 @@ class MainWindow(QMainWindow):
         self.jump_range_spin.setValue(int(getattr(config, "alert_jump_range", 5)))
         self.jump_range_spin.valueChanged.connect(self._on_jump_range_changed)
         self.jump_range_spin.valueChanged.connect(self._reapply_feed_filters)
+
+        self.multibox_clients_spin = QSpinBox()
+        self.multibox_clients_spin.setRange(1, 32)
+        self.multibox_clients_spin.setValue(int(getattr(config, "max_multibox_clients", 4)))
+        self.multibox_clients_spin.valueChanged.connect(self._on_multibox_clients_changed)
 
         self.in_range_only_cb = QCheckBox("Show in-range only")
         self.in_range_only_cb.setChecked(bool(getattr(config, "feed_in_range_only", False)))
@@ -967,6 +1020,11 @@ class MainWindow(QMainWindow):
         self.intel_list.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.intel_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.intel_list.viewport().installEventFilter(self)
+        self._last_intel_card_width: int = -1
+        self._intel_resize_timer = QTimer(self)
+        self._intel_resize_timer.setSingleShot(True)
+        self._intel_resize_timer.setInterval(50)
+        self._intel_resize_timer.timeout.connect(self._refresh_intel_card_widths)
         right_layout.addWidget(self.intel_list, stretch=1)
 
         # Feed Action Bar
@@ -985,20 +1043,27 @@ class MainWindow(QMainWindow):
 
         right_layout.addLayout(feed_actions)
 
+        self.combat_tab = CombatTabWidget(self.combat_subsystem)
+        self.combat_tab.ask_aura_requested.connect(self._handle_external_ask_aura)
+
         self.dscan_tab = DScanTabWidget(self.dscan_subsystem)
         self.dscan_tab.ask_aura_requested.connect(self._handle_external_ask_aura)
-
-        self.fitting_lab = FittingLabWidget(fitting_subsystem=self.fitting_subsystem)
-        self.fitting_lab.evaluate_requested.connect(self._on_fitting_submitted)
-
-        self.map_tab = MapTabWidget(self.eve_map, map_subsystem=self.map_subsystem)
-        self.map_tab.set_jump_range(int(getattr(config, "alert_jump_range", 5)))
 
         self.composition_tab = CompositionTabWidget(fleet_comp_subsystem=self.fleet_comp_subsystem)
         self.composition_tab.fleet_eval_requested.connect(self._handle_fleet_eval_submission)
 
+        self.map_tab = MapTabWidget(self.eve_map, map_subsystem=self.map_subsystem)
+        self.map_tab.set_jump_range(int(getattr(config, "alert_jump_range", 5)))
+
         self.anokis_tab = WormholeTabWidget(self.wormhole_subsystem)
         self.anokis_tab.ask_aura_requested.connect(self._handle_external_ask_aura)
+
+        self.utilities_tab = UtilitiesTabWidget(self.utilities_subsystem)
+        self.utilities_tab.ask_aura_requested.connect(self._handle_external_ask_aura)
+        self.utilities_tab.fit_export_requested.connect(self._handle_external_fit_export)
+
+        self.fitting_lab = FittingLabWidget(fitting_subsystem=self.fitting_subsystem)
+        self.fitting_lab.evaluate_requested.connect(self._on_fitting_submitted)
 
         self.xmpp_tab = XMPPTabWidget(self.xmpp_subsystem)
         self.xmpp_tab.ask_aura_requested.connect(self._handle_external_ask_aura)
@@ -1007,20 +1072,24 @@ class MainWindow(QMainWindow):
         self.voip_tab.ask_aura_requested.connect(self._handle_external_ask_aura)
 
         self.radar_tab_page = self._wrap_tab_card(right_panel)
+        self.combat_tab_page = self._wrap_tab_card(self.combat_tab)
         self.dscan_tab_page = self._wrap_tab_card(self.dscan_tab)
         self.composition_tab_page = self._wrap_tab_card(self.composition_tab)
         self.map_tab_page = self._wrap_tab_card(self.map_tab)
         self.anokis_tab_page = self._wrap_tab_card(self.anokis_tab)
+        self.utilities_tab_page = self._wrap_tab_card(self.utilities_tab)
         self.fitting_tab_page = self._wrap_tab_card(self.fitting_lab)
         self.xmpp_tab_page = self._wrap_tab_card(self.xmpp_tab)
         self.voip_tab_page = self._wrap_tab_card(self.voip_tab)
         self.chat_tab_page = self._wrap_tab_card(self.chat_tab)
 
         self.tabs.addTab(self.radar_tab_page, "Live Intel Radar")
+        self.tabs.addTab(self.combat_tab_page, "Combat & Threat HUD")
         self.tabs.addTab(self.dscan_tab_page, "D-Scan")
         self.tabs.addTab(self.composition_tab_page, "Composition")
         self.tabs.addTab(self.map_tab_page, "Map")
         self.tabs.addTab(self.anokis_tab_page, "Anokis")
+        self.tabs.addTab(self.utilities_tab_page, "Utilities")
         self.tabs.addTab(self.fitting_tab_page, "Fitting")
         self.tabs.addTab(self.xmpp_tab_page, "XMPP")
         self.tabs.addTab(self.voip_tab_page, "VOIP")
@@ -1191,6 +1260,14 @@ class MainWindow(QMainWindow):
         self.alerter.set_jump_range(int(value))
         if hasattr(self, "map_tab"):
             self.map_tab.set_jump_range(int(value))
+
+    def _on_multibox_clients_changed(self, value: int):
+        val = int(value)
+        config.max_multibox_clients = val
+        if hasattr(self, "combat_subsystem") and self.combat_subsystem:
+            self.combat_subsystem.max_multibox_clients = val
+        if hasattr(self, "chat_monitor") and self.chat_monitor:
+            self.chat_monitor.last_dir_scan_time = 0.0
 
     def _subscribe_event_bus(self) -> None:
         bus = self.event_bus
@@ -1647,6 +1724,11 @@ class MainWindow(QMainWindow):
         self._reapply_feed_filters()
 
     def _on_custom_filter_text_changed(self, text: str):
+        # Debounce custom channel filtering by 250ms on rapid typing (OPT-PERF-03)
+        self._custom_channel_debounce_timer.start(250)
+
+    def _on_debounced_custom_filter_text_changed(self):
+        text = self.custom_channel_edit.text()
         self.chat_monitor.set_custom_patterns(text)
         self._reapply_feed_filters()
 
@@ -1669,10 +1751,13 @@ class MainWindow(QMainWindow):
     def _intel_card_width(self) -> int:
         return max(1, self.intel_list.viewport().width() - 8)
 
-    def _refresh_intel_card_widths(self) -> None:
+    def _refresh_intel_card_widths(self, force: bool = False) -> None:
         if not hasattr(self, "intel_list"):
             return
         width = self._intel_card_width()
+        if not force and width == self._last_intel_card_width:
+            return
+        self._last_intel_card_width = width
         for i in range(self.intel_list.count()):
             item = self.intel_list.item(i)
             widget = self.intel_list.itemWidget(item) if item else None
@@ -1684,7 +1769,9 @@ class MainWindow(QMainWindow):
     def eventFilter(self, obj, event):
         intel = getattr(self, "intel_list", None)
         if intel is not None and obj is intel.viewport() and event.type() == QEvent.Type.Resize:
-            self._refresh_intel_card_widths()
+            new_width = self._intel_card_width()
+            if new_width != self._last_intel_card_width:
+                self._intel_resize_timer.start(50)
         return super().eventFilter(obj, event)
 
     def _remove_intel_row(self, index: int) -> None:
@@ -1929,6 +2016,16 @@ class MainWindow(QMainWindow):
         if hasattr(self, "chat_tab_page"):
             self.tabs.setCurrentIndex(self.tabs.indexOf(self.chat_tab_page))
         self._execute_tactical_prompt(prompt, "Tactical Assistant Inquiry")
+
+    def _handle_external_fit_export(self, eft_str: str):
+        """Loads an exported EFT fit string into the Fitting Lab and switches tabs."""
+        if hasattr(self, "fitting_lab") and self.fitting_lab is not None:
+            if hasattr(self.fitting_lab, "load_eft_string"):
+                self.fitting_lab.load_eft_string(eft_str)
+            elif hasattr(self.fitting_lab, "fit_text"):
+                self.fitting_lab.fit_text.setPlainText(eft_str)
+        if hasattr(self, "fitting_tab_page"):
+            self.tabs.setCurrentIndex(self.tabs.indexOf(self.fitting_tab_page))
 
     # ---------------- Tool Dialog Callbacks ----------------
 

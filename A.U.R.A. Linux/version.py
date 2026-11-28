@@ -3,6 +3,9 @@
 # Adaptive Underworld Recon Array (A.U.R.A.)
 # Copyright (C) 2026 JeffTheNerdDev96
 #
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 JeffTheNerdDev96
+#
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Affero General Public License as published by
 # the Free Software Foundation, either version 3 of the License, or
@@ -16,18 +19,35 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 # ==============================================================================
-VERSION = "v0.6.0-alpha.4"
-PUBLISHER = "JeffTheNerdDev96"
-LICENSE = "GNU Affero General Public License v3.0 (AGPL-3.0)"
-COMPANY_URL = "https://github.com/JeffTheNerdDev96/A.U.R.A-eve-tool"
-PRODUCT_NAME = "Adaptive Underworld Recon Array (A.U.R.A.)"
-INSTALL_DIR_NAME = f"A.U.R.A. {VERSION}"
-INSTALLER_EXE_NAME = f"AURA_Setup_{VERSION}.exe"
-APP_EXE_NAME = f"A.U.R.A.-{VERSION}.exe"
-MODEL_FOLDER = "phi-4-mini"
-MODEL_FILE = "model_q4.gguf"
-MODEL_DOWNLOAD_URL = (
-    "https://huggingface.co/unsloth/Phi-4-mini-instruct-GGUF/resolve/main/"
-    "Phi-4-mini-instruct-Q4_K_M.gguf"
+"""Backwards-compatibility shim re-exporting canonical constants from core.version."""
+from core.version import (
+    APP_EXE_NAME,
+    APP_VERSION,
+    COMPANY_URL,
+    INSTALL_DIR_NAME,
+    INSTALLER_EXE_NAME,
+    LICENSE,
+    MODEL_DOWNLOAD_URL,
+    MODEL_FILE,
+    MODEL_FOLDER,
+    PRODUCT_NAME,
+    PUBLISHER,
+    VERSION,
+    __version__,
 )
 
+__all__ = [
+    "APP_EXE_NAME",
+    "APP_VERSION",
+    "COMPANY_URL",
+    "INSTALL_DIR_NAME",
+    "INSTALLER_EXE_NAME",
+    "LICENSE",
+    "MODEL_DOWNLOAD_URL",
+    "MODEL_FILE",
+    "MODEL_FOLDER",
+    "PRODUCT_NAME",
+    "PUBLISHER",
+    "VERSION",
+    "__version__",
+]

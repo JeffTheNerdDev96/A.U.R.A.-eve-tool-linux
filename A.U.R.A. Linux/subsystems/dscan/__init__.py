@@ -3,6 +3,9 @@
 # Adaptive Underworld Recon Array (A.U.R.A.)
 # Copyright (C) 2026 JeffTheNerdDev96
 #
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 JeffTheNerdDev96
+#
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Affero General Public License as published by
 # the Free Software Foundation, either version 3 of the License, or
@@ -20,7 +23,7 @@
 A.U.R.A. Directional Scan (D-Scan) Subsystem Package.
 """
 
-from .models import DScanEntry, DScanClassSummary, DScanAnalysis
+from .models import DScanEntry, DScanClassSummary, DScanAnalysis, DScanSnapshotDiff
 from .parser import DScanParser
 from .service import DScanSubsystem
 
@@ -28,6 +31,7 @@ __all__ = [
     "DScanEntry",
     "DScanClassSummary",
     "DScanAnalysis",
+    "DScanSnapshotDiff",
     "DScanParser",
     "DScanSubsystem",
 ]

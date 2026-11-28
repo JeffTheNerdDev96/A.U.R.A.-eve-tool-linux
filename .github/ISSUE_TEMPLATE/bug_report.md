@@ -14,7 +14,7 @@ A clear and concise summary of the issue encountered.
 
 ## 🔁 Steps to Reproduce
 1. Launch A.U.R.A.
-2. Navigate to tab: `[e.g., Live Intel Radar / D-Scan / Composition / Map / Anokis / Fitting / XMPP / A.U.R.A. Chat]`
+2. Navigate to tab: `[e.g., Live Intel Radar / Combat HUD / D-Scan / Composition / Map / Anokis / Fitting / Utilities / XMPP / VOIP / A.U.R.A. Chat]`
 3. Perform action: `[e.g., Pasted D-Scan / Uploaded Screenshot / Calculated Route]`
 4. See error or unexpected behavior: `[e.g., UI freeze, error box, crash]`
 
@@ -35,11 +35,11 @@ Please complete the checklist below:
   - [ ] Fedora Linux (39 / 40 / 41)
   - [ ] Ubuntu / Debian Linux (22.04 / 24.04 LTS)
   - [ ] Arch Linux / Other Linux
-- **A.U.R.A. Release**: `[e.g., v0.6.0-alpha.4]`
+- **A.U.R.A. Release**: `[e.g., v1.0-beta]`
 - **Installation Method**:
-  - [ ] Windows Installer (`AURA_Setup_v0.6.0-alpha.4.exe`)
-  - [ ] Linux Standalone Bundle (see [Linux edition](https://github.com/JeffTheNerdDev96/A.U.R.A.-eve-tool-linux))
-  - [ ] Source / Developer Checkout (`run.bat` or `app.py`)
+  - [ ] Ubuntu / Debian `.deb` package (`aura-eve-tool_*.deb`)
+  - [ ] Fedora / RHEL `.rpm` package (`aura-eve-tool-*.rpm`)
+  - [ ] Source / Developer Checkout (`distro/run_aura.sh` or `app.py`)
 - **Hardware Acceleration Profile**:
   - [ ] NVIDIA CUDA (Dedicated GPU)
   - [ ] AMD Radeon / Vulkan (Dedicated GPU)

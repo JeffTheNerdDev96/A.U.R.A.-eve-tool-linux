@@ -5,9 +5,8 @@ repository and this native Linux repository, plus the dual-distro packaging
 strategy.
 
 - **Windows master:** `https://github.com/JeffTheNerdDev96/A.U.R.A-eve-tool`
-- **Windows parity baseline commit:** `9d1953e` (`v0.6.0-alpha.4`)
+- **Windows parity baseline commit:** `90f5045` (`v1.0-beta`)
 - **Linux repo:** `https://github.com/JeffTheNerdDev96/A.U.R.A.-eve-tool-linux`
-- **Sync branch:** `sync/v0.6.0-parity`
 - **License:** GNU Affero General Public License v3.0 (AGPL-3.0)
 
 ## Packaging model
@@ -23,7 +22,7 @@ Two independent pipelines live under `packaging/`:
 
 - `packaging/ubuntu/` — Debian source package (`debian/` + `build_deb.sh`)
 - `packaging/fedora/` — RPM spec (`aura-eve-tool.spec` + `build_rpm.sh`)
-- `packaging/common/` — shared `aura.desktop.in`, launcher, man page
+- `packaging/common/` — shared `aura.desktop`, launcher, man page
 
 An optional helper `packaging/common/aura-llm-setup.sh` provisions
 `llama-cpp-python` (and Mumble VOIP deps) into `/opt/aura/.venv`, which the
@@ -36,61 +35,32 @@ XDG directories on Linux, `%LOCALAPPDATA%`/Program Files on Windows. Environment
 overrides: `AURA_DATA_DIR`, `AURA_CONFIG_DIR`, `AURA_CACHE_DIR`, `AURA_LOG_DIR`,
 `AURA_MODEL_DIR`.
 
-## Completed in this sync
+## Completed in v1.0-beta Parity Sync (`90f5045`)
 
-### Launch blockers fixed
-- `bootstrap/__init__.py` re-exported the real Linux symbols (was importing
-  Windows-only `configure_qt_paths`/`probe_llama_backend`); added
-  `configure_qt_paths`/`configure_frozen_qt_paths` to `bootstrap_runtime.py`.
-- `subsystems/ai/engine.py` now probes `libllama.so`/`libllama.dylib` (was
-  hard-coded to `llama.dll`) via platform-aware helpers.
-- `app.py` crash logs now route through `core.paths.get_logs_dir()` (XDG).
-- Base `requirements.txt` gained `numpy` and `llama-cpp-python`.
-- `distro/run_aura.sh` resolves `llama_cpp/lib` dynamically (no `python3.12` hard-code).
-- Removed the Windows-only `winocr` OCR fallback and credits; Tesseract is the
-  sole Linux vision backend.
+### New Core Datasets & Canonical Versioning
+- Added canonical `core/version.py` (`VERSION = "v1.0-beta"`, `__version__ = "1.0-beta"`, `APP_VERSION = "1.0-beta"`) and converted top-level `version.py` into a re-export shim.
+- Added 2026 offline market & ore reprocessing catalog (`core/eve_market_data.py`), Planetary Industry schematics (`core/eve_pi_data.py`), and J-space wormhole/weather database (`core/eve_wormhole_data.py`).
+- Synced expanded Dogma module catalog (`core/eve_modules_data.py`, 604 canonical modules including Empire/Pirate Faction, Deadspace A/C/X-Type, EDENCOM Vorton, Revenant Breacher Pods, and Fractured Skies Synchronizer Rigs) and ship profiles (`core/eve_ships_data.py`, 339 ships).
+- Updated `core/paths.py` with `get_app_icon_path()` (`.png` on POSIX, `.ico` on Windows) and `get_checksum_path()`, while preserving XDG directory semantics.
+- Updated `core/config.py` with Microsoft Phi-4 Mini local copilot prompt, `max_multibox_clients` (1–32), and preserved `desktop_alerts_enabled`.
 
-### Hardware layer repaired (was incomplete in the fork)
-- `hardware/detector.py` never defined `DynamicHardwareRouter` (the fork renamed
-  it to `HardwareRouter` without the `estimate_tokens`/`route_workload` API that
-  `engine.py` calls) and lacked the `has_gpu`/`gpu_name`/`gpu_vendor`/`has_dgpu`/
-  `has_igpu`/`dgpu_name`/`igpu_name`/`npu_vendor`/`llama_wheel`/
-  `get_summary_string`/`install_profile` surface the UI reads.
-  Added the full cross-platform detector API and a `DynamicHardwareRouter`.
-- `scan_devices()` called `apply_install_mask(devices)` with a missing argument;
-  now passes and caches `devices["install_profile"]` (matches Windows).
+### New Subsystems & UI Tabs (Full 11-Tab Suite)
+- **Combat HUD:** Ported `subsystems/combat/` (`parser.py`, `service.py`) and `ui/tabs/combat_tab.py` with real-time 10s/30s/60s rolling DPS, 4-layer damage profiles, active EWAR tracking, and Linux Steam/Proton/Wine Gamelog auto-discovery.
+- **Utilities Hub:** Ported `subsystems/utilities/` (`killmail_parser.py`, `mining_parser.py`, `pi_calculator.py`, `reprocessing.py`, `valuation_parser.py`, `service.py`) and `ui/tabs/utilities_tab.py`.
+- Synced all existing subsystems (`ai`, `dscan`, `fitting`, `fleet_comp`, `intel`, `map`, `voip_mumble`, `wormhole`, `xmpp_chat`) and UI (`ui/app_window.py`, `ui/theme.py`, and all 9 existing tabs) with all `v0.7.1-alpha.1` through `v1.0-beta` adversarial audit fixes and performance optimizations.
 
-### Feature parity ported from Windows v0.6.0-alpha.4
-- New datasets: `core/eve_modules_data.py`, `core/eve_ships_data.py`
-- Fitting maths: `subsystems/fitting/dogma.py`
-- New subsystem: `subsystems/dscan/` (models/parser/service)
-- New subsystem: `subsystems/voip_mumble/` (models/runtime/client/service/audio),
-  adapted to link system `libopus` on Linux
-- New UI tab: `ui/tabs/dscan_tab.py`; `ui/tabs/voip_tab.py`
-- Merged superset UI/core files: `ui/app_window.py`, `ui/theme.py`,
-  `ui/__init__.py`, `ui/tabs/__init__.py`, `core/events.py`, and the grouped
-  `subsystems/{fitting,fleet_comp,intel,map,wormhole,xmpp_chat}` modules
-- `core/config.py` gained the VOIP settings block (kept `desktop_alerts_enabled`)
-- Docs + `.github/` templates + `tools/tests` ported
+### Linux-Native Adaptations Preserved
+- `subsystems/ai/engine.py`: Merges Windows `v1.0-beta` timed model loading (`_load_llama_with_timeout`) and telemetry context with Linux `libllama.so`/`libllama.dylib` and `LD_LIBRARY_PATH` probing.
+- `subsystems/ai/ingestion.py`: Uses `pytesseract` / Tesseract OCR (sole Linux OCR backend, no `winocr`).
+- `subsystems/voip_mumble/runtime.py`: Resolves system `libopus` via `ctypes.util.find_library("opus")` on POSIX; `audio.py` includes partial `QIODevice` frame-write fix.
+- `subsystems/combat/service.py`: Auto-discovers EVE Gamelogs across Steam Proton, Flatpak Steam, Lutris, Wine, and native home paths via `find_default_gamelog_dir`.
+- `app.py`: Uses `core.version`, sets `PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION=python` for `pymumble` under Protobuf 7.x+, and routes crash logs to XDG `get_logs_dir()`.
+- `bootstrap/` and `hardware/detector.py`: Retained Linux-native Qt/Wayland/Vulkan/CUDA/ROCm/sysfs/lspci layer; cleaned up unused imports so production code passes `audit_imports.py` with 0 warnings.
+- `packaging/` & `distro/run_aura.sh`: Updated `.deb` and `.rpm` build scripts to read `core/version.py`, handle `-beta`/`-rc`/`-alpha` prerelease sorting, and bumped package metadata to `1.0~beta` / `1.0-0.1.beta`.
 
-## Verification evidence (Windows host, Python 3.14, PyQt6 6.11)
-- `python -m compileall "A.U.R.A. Linux"` → clean (0 syntax errors)
-- Static cross-module import checker → all `from … import` resolve
-- Runtime import of `app`, `ui.app_window`, `ui.tabs.dscan_tab`,
-  `ui.tabs.voip_tab`, `subsystems.voip_mumble.runtime` → OK
-- `tools/run_all_tests.py`:
-  - `test_codebase_integrity.py` → `OK (skipped=5)` (skips are Windows-only
-    packaging internals, auto-detected by module availability)
-  - `test_all_subsystems.py` → ALL PASSED (incl. DScanSubsystem, VOIPMumbleSubsystem)
-  - `test_ui_integration.py` → ALL PASSED (incl. DScanTabWidget, VOIPTabWidget)
-  - `test_lifecycle_and_memory.py`, `test_feed_filter.py`,
-    `test_fitting_dogma.py`, `test_fleet_comp_parse.py`,
-    `test_map_intel_expiration.py` → PASSED
-
-## Notes / follow-ups
-- The `packaging/*/build_*.sh`, `debian/rules`, and `aura-eve-tool.spec` are
-  validated by CI (Ubuntu 24.04 + Fedora container); they cannot be executed on
-  a Windows dev host.
-- Renaming the source directory `A.U.R.A. Linux/` to a space-free name would
-  simplify future packaging but was intentionally left unchanged.
-
+## Verification Evidence
+- `python -m compileall -q "A.U.R.A. Linux"` → clean (exit 0)
+- `tools/audit_imports.py` → 0 unused imports across all production packages (`bootstrap/`, `core/`, `hardware/`, `subsystems/`, `ui/`)
+- `tools/audit_diagnostics.py` → 33 unique `AURA-ERR-xxxx` codes, 0 duplicates, 100% registered
+- `tools/validate_sde_integrity.py` → 8,490 systems, 13,978 stargates, 339 ships, 604 Dogma modules, 19 wormhole types, 6 weather types, 48 ores, 113 baseline prices, 24/21/8 PI recipes — 100% valid
+- `tools/run_all_tests.py` → 15/15 test suites PASSED (with 5 expected Windows-only packaging skips in `test_codebase_integrity.py`)

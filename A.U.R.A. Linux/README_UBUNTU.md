@@ -1,6 +1,6 @@
 # Adaptive Underworld Recon Array (A.U.R.A.) — Native Linux & Ubuntu Quickstart
 
-**Product Version:** `v0.6.0-alpha.4`  
+**Product Version:** `v1.0-beta`  
 **License:** GNU Affero General Public License Version 3 (AGPL-3.0)  
 **Author & Maintainer:** JeffTheNerdDev96  
 

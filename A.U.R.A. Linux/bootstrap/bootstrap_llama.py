@@ -23,11 +23,10 @@ Configures LD_LIBRARY_PATH, resolves package lib directories, and verifies GPU d
 from __future__ import annotations
 
 import ctypes
-import glob
 import os
 import site
 import sys
-from typing import List, Optional
+from typing import List
 
 
 def _prepend_ld_library_path(path: str) -> None:

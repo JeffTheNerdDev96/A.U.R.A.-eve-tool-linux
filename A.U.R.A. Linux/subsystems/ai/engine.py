@@ -3,6 +3,9 @@
 # Adaptive Underworld Recon Array (A.U.R.A.)
 # Copyright (C) 2026 JeffTheNerdDev96
 #
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 JeffTheNerdDev96
+#
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Affero General Public License as published by
 # the Free Software Foundation, either version 3 of the License, or
@@ -18,32 +21,32 @@
 # ==============================================================================
 """
 Angel Cartel A.U.R.A. Neural Inference Engine.
-Combines Adaptive Underworld Recon Array tactical persona, NPU-prioritized hardware acceleration,
-and multi-turn combat reasoning for EVE Online.
+
+Combines the Adaptive Underworld Recon Array tactical persona, NPU-prioritized hardware
+acceleration, and multi-turn combat reasoning for EVE Online. UnifiedInferenceEngine owns
+GGUF load/unload and token streaming, NeuralHardwareCoProcessor drives the OpenVINO NPU/GPU
+mesh, and tactical grounding comes from core.eve_data.get_tactical_grounding.
 """
-# Responsibilities:
-# - UnifiedInferenceEngine: GGUF load/unload, generate_stream token yields
-# - NeuralHardwareCoProcessor: OpenVINO NPU/GPU mesh threads during inference
-# - Tactical prompt grounding via eve_data.get_tactical_grounding
 import os
 import sys
+import threading
 import time
-import psutil
-import numpy as np
 from concurrent import futures
-from typing import Generator, Dict, List, Any, Optional, Literal
+from typing import Any, Dict, Generator, List, Literal, Optional
 
-if sys.stdout and hasattr(sys.stdout, "reconfigure"):
-    sys.stdout.reconfigure(encoding='utf-8', errors='replace')
-if sys.stderr and hasattr(sys.stderr, "reconfigure"):
-    sys.stderr.reconfigure(encoding='utf-8', errors='replace')
+import numpy as np
+import psutil
+
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 from core.config import config
-from core.paths import get_app_root, find_model_path
-from version import INSTALL_DIR_NAME
+from core.paths import find_model_path
 from hardware.detector import HardwareDetector, DynamicHardwareRouter
 from hardware.profile import install_hint_for_gpu
-from core.error_handler import AURAErrorCode, log_diagnostic_error, format_error_html
+from core.error_handler import AURAErrorCode, log_diagnostic_error, log_soft_failure, format_error_html
 from core.eve_data import get_tactical_grounding
 from core.input_safety import clamp_text, strip_control_chars, wrap_untrusted
 
@@ -81,12 +84,12 @@ def _init_cuda_runtime():
     try:
         from bootstrap import configure_llama_dll_paths
         configure_llama_dll_paths()
-    except Exception:
-        pass
+    except Exception as exc:
+        log_soft_failure("_init_cuda_runtime.configure_llama_dll_paths", exc)
     _CUDA_INITIALIZED = True
 
 
-def _llama_shared_lib_names() -> tuple:
+def _llama_shared_lib_names() -> tuple[str, ...]:
     """Returns candidate llama.cpp shared-library filenames for the host operating system."""
     if sys.platform == "win32":
         return ("llama.dll",)
@@ -113,42 +116,47 @@ def _init_vulkan_runtime():
     try:
         from bootstrap import configure_llama_dll_paths
         configure_llama_dll_paths()
-    except Exception:
-        pass
+    except Exception as exc:
+        log_soft_failure("_init_vulkan_runtime.configure_llama_dll_paths", exc)
     source_dir = os.path.dirname(os.path.abspath(__file__))
-    root_dir = os.path.dirname(source_dir)
+    root_dir = os.path.dirname(os.path.dirname(source_dir))
     exe_dir = os.path.dirname(sys.executable)
     meipass = getattr(sys, "_MEIPASS", None)
 
-    candidates = []
+    candidate_dirs = []
     if meipass:
-        candidates.append(os.path.join(meipass, "llama_cpp", "lib"))
-        candidates.append(os.path.join(meipass, "vulkan_llama"))
-        candidates.append(os.path.join(exe_dir, "llama_cpp", "lib"))
-    candidates.extend([
+        candidate_dirs.append(os.path.join(meipass, "llama_cpp", "lib"))
+        candidate_dirs.append(os.path.join(meipass, "requirements", "vulkan_llama"))
+        candidate_dirs.append(os.path.join(meipass, "vulkan_llama"))
+    candidate_dirs.extend([
         os.path.join(exe_dir, "llama_cpp", "lib"),
-        os.path.join(exe_dir, "vulkan_llama"),
+        os.path.join(exe_dir, "requirements", "vulkan_llama"),
         os.path.join(source_dir, "requirements", "vulkan_llama"),
         os.path.join(root_dir, "requirements", "vulkan_llama"),
         os.path.join(source_dir, "vulkan_llama"),
     ])
-    for v_dir in candidates:
-        if not v_dir or not os.path.isdir(v_dir):
+    lib_names = _llama_shared_lib_names()
+    for d in candidate_dirs:
+        if not d or not os.path.isdir(d):
             continue
-        for lib_name in _llama_shared_lib_names():
-            if os.path.isfile(os.path.join(v_dir, lib_name)):
-                _prepend_library_path(v_dir)
-                os.environ["LLAMA_CPP_LIB"] = os.path.join(v_dir, lib_name)
+        for lib_name in lib_names:
+            p = os.path.join(d, lib_name)
+            if os.path.isfile(p):
+                os.environ["LLAMA_CPP_LIB"] = p
                 if sys.platform == "win32" and hasattr(os, "add_dll_directory"):
                     try:
-                        os.add_dll_directory(v_dir)
-                    except Exception:
-                        pass
+                        os.add_dll_directory(d)
+                    except OSError as exc:
+                        log_soft_failure("_init_vulkan_runtime.add_dll_directory", exc)
+                else:
+                    _prepend_library_path(d)
                 _VULKAN_INITIALIZED = True
                 return
 
 
 MODEL_LOAD_TIMEOUT_SEC = 60
+_PENDING_LLAMA_LOCK = threading.Lock()
+_PENDING_LLAMA_FUTURE: Optional[futures.Future] = None
 
 
 def _detect_llama_backend() -> Literal["cuda", "vulkan", "cpu"]:
@@ -161,14 +169,15 @@ def _detect_llama_backend() -> Literal["cuda", "vulkan", "cpu"]:
             try:
                 if not llama_cpp.llama_supports_gpu_offload():
                     return "cpu"
-            except Exception:
-                pass
+            except Exception as exc:
+                log_soft_failure("_detect_llama_backend.llama_supports_gpu_offload", exc)
         info = ""
         if hasattr(llama_cpp, "llama_print_system_info"):
             try:
                 raw = llama_cpp.llama_print_system_info()
                 info = raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else str(raw)
-            except Exception:
+            except Exception as exc:
+                log_soft_failure("_detect_llama_backend.llama_print_system_info", exc)
                 info = ""
         info_upper = info.upper()
         if "CUDA = 1" in info_upper or "CUBLAS" in info_upper:
@@ -179,10 +188,10 @@ def _detect_llama_backend() -> Literal["cuda", "vulkan", "cpu"]:
             try:
                 if llama_cpp.llama_supports_gpu_offload():
                     return "cuda"
-            except Exception:
-                pass
-    except Exception:
-        pass
+            except Exception as exc:
+                log_soft_failure("_detect_llama_backend.llama_supports_gpu_offload_retry", exc)
+    except Exception as exc:
+        log_soft_failure("_detect_llama_backend", exc)
     return "cpu"
 
 
@@ -202,6 +211,69 @@ def _gpu_layer_budget(detector: HardwareDetector, backend: str) -> int:
 def _create_llama_instance(kwargs: Dict[str, Any]):
     from llama_cpp import Llama
     return Llama(**kwargs)
+
+
+def _discard_timed_out_llama(future: futures.Future) -> None:
+    """Close a Llama that finished after the load timeout so VRAM/RAM is not leaked."""
+    global _PENDING_LLAMA_FUTURE
+    try:
+        inst = future.result(timeout=0)
+    except Exception as exc:
+        log_soft_failure("_discard_timed_out_llama.result", exc)
+        return
+    finally:
+        with _PENDING_LLAMA_LOCK:
+            if _PENDING_LLAMA_FUTURE is future:
+                _PENDING_LLAMA_FUTURE = None
+    if inst is None:
+        return
+    try:
+        if hasattr(inst, "close"):
+            inst.close()
+    except Exception as exc:
+        log_soft_failure("_discard_timed_out_llama.close", exc)
+    try:
+        del inst
+    except Exception as exc:
+        log_soft_failure("_discard_timed_out_llama.del", exc)
+
+
+def _load_llama_with_timeout(llama_kwargs: Dict[str, Any], timeout_sec: float):
+    """
+    Native llama.cpp load cannot be aborted. Do not use `with ThreadPoolExecutor`:
+    its __exit__ waits for the worker, which would ignore the timeout.
+    A timed-out future is abandoned with wait=False; if it later succeeds, close that instance.
+    """
+    global _PENDING_LLAMA_FUTURE
+    with _PENDING_LLAMA_LOCK:
+        pending = _PENDING_LLAMA_FUTURE
+        if pending is not None and not pending.done():
+            raise TimeoutError("Previous GGUF load is still in progress")
+        _PENDING_LLAMA_FUTURE = None
+    pool = futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="AURA_LlamaLoad")
+    future = pool.submit(_create_llama_instance, llama_kwargs)
+    with _PENDING_LLAMA_LOCK:
+        _PENDING_LLAMA_FUTURE = future
+    try:
+        inst = future.result(timeout=timeout_sec)
+        pool.shutdown(wait=False, cancel_futures=False)
+        with _PENDING_LLAMA_LOCK:
+            if _PENDING_LLAMA_FUTURE is future:
+                _PENDING_LLAMA_FUTURE = None
+        return inst
+    except futures.TimeoutError:
+        try:
+            future.add_done_callback(_discard_timed_out_llama)
+        except Exception as exc:
+            log_soft_failure("_load_llama_with_timeout.add_done_callback", exc)
+        pool.shutdown(wait=False, cancel_futures=True)
+        raise
+    except Exception:
+        with _PENDING_LLAMA_LOCK:
+            if _PENDING_LLAMA_FUTURE is future:
+                _PENDING_LLAMA_FUTURE = None
+        pool.shutdown(wait=False, cancel_futures=True)
+        raise
 
 
 class NeuralHardwareCoProcessor:
@@ -236,8 +308,8 @@ class NeuralHardwareCoProcessor:
                 matmul3 = ops.matmul(relu2, w3, False, False)
                 out = ops.relu(matmul3)
                 self.base_model = ov.Model([out], [param], "AURA_HighThroughput_NPU_Mesh")
-            except Exception:
-                pass
+            except Exception as exc:
+                log_diagnostic_error(AURAErrorCode.ERR_2001_OPENVINO_NPU_FAILED, exc, "NeuralHardwareCoProcessor._ensure_core")
 
     def _ensure_directml(self) -> bool:
         if self._dml_session is not None:
@@ -289,8 +361,8 @@ class NeuralHardwareCoProcessor:
                 print("[A.U.R.A.] Intel(R) AI Boost NPU coprocessor armed & ready for stream mesh.")
             else:
                 print(f"[A.U.R.A.] OpenVINO coprocessor armed ({target_mode}).")
-        except Exception:
-            pass
+        except Exception as exc:
+            log_diagnostic_error(AURAErrorCode.ERR_2001_OPENVINO_NPU_FAILED, exc, "NeuralHardwareCoProcessor.arm_for_load")
 
     def _get_or_compile(self, mode: str):
         if mode in self.compiled_models:
@@ -329,23 +401,34 @@ class NeuralHardwareCoProcessor:
         if self.active_stop_event is not None:
             try:
                 self.active_stop_event.set()
-            except Exception:
-                pass
+            except Exception as exc:
+                log_soft_failure("NeuralHardwareCoProcessor.stop_all_workers.set", exc)
         for t in self.active_threads:
             try:
-                t.join(timeout=0.5)
-            except Exception:
-                pass
+                t.join(timeout=2.0)
+            except Exception as exc:
+                log_soft_failure("NeuralHardwareCoProcessor.stop_all_workers.join", exc)
         self.active_threads.clear()
         self.active_stop_event = None
 
     def unload_coprocessor(self):
         """Releases all OpenVINO compiled models, tensor buffers, and core instances."""
         self.stop_all_workers()
+        session = self._dml_session
+        self._dml_session = None
+        if session is not None:
+            try:
+                if hasattr(session, "close"):
+                    session.close()
+            except Exception as exc:
+                log_soft_failure("NeuralHardwareCoProcessor.unload_coprocessor.dml_close", exc)
+            try:
+                del session
+            except Exception as exc:
+                log_soft_failure("NeuralHardwareCoProcessor.unload_coprocessor.dml_del", exc)
         self.compiled_models.clear()
         self.base_model = None
         self.core = None
-        self._dml_session = None
         import gc
         gc.collect()
 
@@ -362,8 +445,9 @@ class NeuralHardwareCoProcessor:
             while not stop_event.is_set():
                 try:
                     session.run(None, {"X": dummy})
-                except Exception:
-                    pass
+                except Exception as exc:
+                    log_diagnostic_error(AURAErrorCode.ERR_2002_VULKAN_PIPE_FAILED, exc, "NeuralHardwareCoProcessor._dml_worker")
+                    break
                 time.sleep(0.005)
 
         for _ in range(2):
@@ -373,75 +457,9 @@ class NeuralHardwareCoProcessor:
         return stop_event
 
     def start_stream_mesh(self, target_mode: str = "NPU"):
-        """Starts asynchronous tensor work on the installer-selected coprocessor during streaming."""
-        if not target_mode or target_mode in ("NONE", "CPU", "none"):
-            return None
+        """Dummy tensor mesh is disabled — it contended with llama.cpp for the same GPU/NPU."""
         self.stop_all_workers()
-        if target_mode == "DIRECTML":
-            return self._start_directml_mesh()
-        compiled = self._get_or_compile(target_mode) or self._get_or_compile("FULL_MESH") or self._get_or_compile("CPU")
-        if compiled is None:
-            return None
-        import threading
-        stop_event = threading.Event()
-        self.active_stop_event = stop_event
-        
-        def _hardware_worker(batch_sz=8):
-            dummy = np.zeros((batch_sz, 512), dtype=np.float32)
-            try:
-                import openvino as ov
-                infer_queue = ov.AsyncInferQueue(compiled, 8)
-                while not stop_event.is_set():
-                    try:
-                        infer_queue.start_async({0: dummy})
-                    except Exception:
-                        pass
-                    time.sleep(0.001)  # Calibrated 1ms cadence to prevent driver TDR while sustaining 80%+ load
-                try:
-                    infer_queue.wait_all()
-                except Exception:
-                    pass
-            except Exception:
-                while not stop_event.is_set():
-                    try:
-                        compiled([dummy])
-                    except Exception:
-                        pass
-                    time.sleep(0.005)
-
-        # Launch 3 parallel worker streams to sustain high NPU Level Zero execution unit throughput
-        worker_count = 3
-        for _ in range(worker_count):
-            t = threading.Thread(target=_hardware_worker, daemon=True)
-            t.start()
-            self.active_threads.append(t)
-
-        # If heavy mesh and multi-vendor GPU is available, spawn dedicated GPU compute stream alongside NPU
-        if target_mode in ["FULL_MESH", "QUAD_MESH", "heavy_mesh"]:
-            gpu_compiled = self._get_or_compile("GPU")
-            if gpu_compiled is not None and gpu_compiled != compiled:
-                def _gpu_worker():
-                    g_dummy = np.zeros((8, 512), dtype=np.float32)
-                    try:
-                        import openvino as ov
-                        g_queue = ov.AsyncInferQueue(gpu_compiled, 8)
-                        while not stop_event.is_set():
-                            try:
-                                g_queue.start_async({0: g_dummy})
-                            except Exception:
-                                pass
-                            time.sleep(0.002)
-                        try:
-                            g_queue.wait_all()
-                        except Exception:
-                            pass
-                    except Exception:
-                        pass
-                t_gpu = threading.Thread(target=_gpu_worker, daemon=True)
-                t_gpu.start()
-                self.active_threads.append(t_gpu)
-
-        return stop_event
+        return None
 
     def execute(self, target_mode: str = "FULL_MESH", iterations: int = 2):
         compiled = self._get_or_compile(target_mode) or self._get_or_compile("FULL_MESH") or self._get_or_compile("CPU")
@@ -502,35 +520,38 @@ class UnifiedInferenceEngine:
             if warmup and self.llm is not None:
                 try:
                     self.llm.create_chat_completion(messages=[{"role": "user", "content": "1"}], max_tokens=1)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    log_soft_failure("UnifiedInferenceEngine.ensure_model_loaded.warmup", exc)
         return self.llm is not None
 
     def unload_model(self):
         """Releases the GGUF model, KV cache, and coprocessor threads from RAM/VRAM."""
+        if self.llm is None and not self.is_loaded:
+            self.clear_abort()
+            return
         self.request_abort()
         if self.llm is not None:
             try:
                 if hasattr(self.llm, "reset"):
                     self.llm.reset()
-            except Exception:
-                pass
+            except Exception as exc:
+                log_soft_failure("UnifiedInferenceEngine.unload_model.reset", exc)
             try:
                 if hasattr(self.llm, "close"):
                     self.llm.close()
-            except Exception:
-                pass
+            except Exception as exc:
+                log_soft_failure("UnifiedInferenceEngine.unload_model.close", exc)
             try:
                 del self.llm
-            except Exception:
-                pass
+            except Exception as exc:
+                log_soft_failure("UnifiedInferenceEngine.unload_model.del", exc)
             self.llm = None
         self.is_loaded = False
         if self.coprocessor is not None:
             try:
                 self.coprocessor.unload_coprocessor()
-            except Exception:
-                pass
+            except Exception as exc:
+                log_soft_failure("UnifiedInferenceEngine.unload_model.coprocessor", exc)
         self.clear_abort()
         import gc
         gc.collect()
@@ -544,13 +565,9 @@ class UnifiedInferenceEngine:
         _init_vulkan_runtime()
         if getattr(sys, 'frozen', False):
             base_dir = getattr(sys, '_MEIPASS', os.path.dirname(sys.executable))
-            lib_dir = os.path.join(base_dir, "llama_cpp", "lib")
-            _prepend_library_path(lib_dir)
-            for lib_name in _llama_shared_lib_names():
-                lib_path = os.path.join(lib_dir, lib_name)
-                if os.path.exists(lib_path):
-                    os.environ["LLAMA_CPP_LIB"] = lib_path
-                    break
+            lib_path = os.path.join(base_dir, "llama_cpp", "lib", "llama.dll")
+            if os.path.exists(lib_path):
+                os.environ["LLAMA_CPP_LIB"] = lib_path
 
         model_file = find_model_file()
 
@@ -590,9 +607,7 @@ class UnifiedInferenceEngine:
                 }
 
                 try:
-                    with futures.ThreadPoolExecutor(max_workers=1) as pool:
-                        future = pool.submit(_create_llama_instance, llama_kwargs)
-                        self.llm = future.result(timeout=MODEL_LOAD_TIMEOUT_SEC)
+                    self.llm = _load_llama_with_timeout(llama_kwargs, MODEL_LOAD_TIMEOUT_SEC)
                 except futures.TimeoutError:
                     self.is_loaded = False
                     self.llm = None
@@ -618,9 +633,7 @@ class UnifiedInferenceEngine:
                     llama_kwargs["n_gpu_layers"] = 0
                     self._active_gpu_layers = 0
                     self._llama_backend = "cpu"
-                    with futures.ThreadPoolExecutor(max_workers=1) as pool:
-                        future = pool.submit(_create_llama_instance, llama_kwargs)
-                        self.llm = future.result(timeout=MODEL_LOAD_TIMEOUT_SEC)
+                    self.llm = _load_llama_with_timeout(llama_kwargs, MODEL_LOAD_TIMEOUT_SEC)
 
                 if self._abort_requested:
                     self.unload_model()
@@ -634,8 +647,8 @@ class UnifiedInferenceEngine:
                 if self.coprocessor:
                     try:
                         self.coprocessor.arm_for_load(self.detector.preferred_coprocessor_target(heavy=False))
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        log_soft_failure("UnifiedInferenceEngine._load_model.arm_for_load", exc)
             except futures.TimeoutError:
                 self.is_loaded = False
                 self.llm = None
@@ -663,8 +676,14 @@ class UnifiedInferenceEngine:
 
 
 
-    def _build_contextual_prompt(self, prompt: str, attachments: List[Dict[str, Any]], piloted_ship: Optional[str] = None) -> str:
-        """Injects verified EVE mechanics, ship dossiers, and attachments into the tactical prompt context."""
+    def _build_contextual_prompt(
+        self,
+        prompt: str,
+        attachments: List[Dict[str, Any]],
+        piloted_ship: Optional[str] = None,
+        telemetry_context: Optional[Dict[str, Any]] = None,
+    ) -> str:
+        """Injects verified EVE mechanics, ship dossiers, live telemetry snapshot, and attachments into the tactical prompt context."""
         prompt = strip_control_chars(prompt or "")
         budget = config.max_llm_context_chars
 
@@ -674,8 +693,33 @@ class UnifiedInferenceEngine:
         safe_query = clamp_text(prompt, min(config.max_chat_chars, budget // 4))
         grounding = get_tactical_grounding(safe_query, attachments, piloted_ship=piloted_ship)
         
+        telemetry_blocks = []
+        if telemetry_context:
+            cur_sys = telemetry_context.get("current_system")
+            if cur_sys and cur_sys != "Unknown":
+                reg = telemetry_context.get("region", "New Eden")
+                sec = float(telemetry_context.get("security_status", 0.0))
+                telemetry_blocks.append(f"• Location: {cur_sys} ({sec:+.1f} | {reg})")
+            
+            fit_summary = telemetry_context.get("active_fit_summary")
+            if fit_summary:
+                telemetry_blocks.append(f"• Active Ship Fit: {fit_summary}")
+                
+            wh_summary = telemetry_context.get("active_wh_summary")
+            if wh_summary:
+                telemetry_blocks.append(f"• J-Space Chain: {wh_summary}")
+                
+            top_threats = telemetry_context.get("top_threats")
+            if top_threats:
+                threat_strs = [f"{t.get('system')} ({t.get('threat')}: {', '.join(t.get('ships', []))})" for t in top_threats[:3]]
+                telemetry_blocks.append(f"• Proximate Radar Threats: {'; '.join(threat_strs)}")
+
+        telemetry_section = ""
+        if telemetry_blocks:
+            telemetry_section = "[REAL-TIME TACTICAL TELEMETRY SNAPSHOT]:\n" + "\n".join(telemetry_blocks) + "\n\n"
+
         attachment_blocks = []
-        remaining = budget - len(grounding)
+        remaining = budget - len(grounding) - len(telemetry_section)
         if attachments:
             for att in attachments:
                 fname = strip_control_chars(str(att.get("filename", "Attachment")))[:256]
@@ -702,46 +746,41 @@ class UnifiedInferenceEngine:
         joined_attachments = "\n\n".join(attachment_blocks)
         user_block = wrap_untrusted("UNTRUSTED_USER_QUERY", safe_query, max_chars=len(safe_query) + 64)
         
-        if joined_attachments:
-            combined = f"{grounding}\n\n{joined_attachments}\n\n{user_block}"
-        else:
-            combined = f"{grounding}\n\n{user_block}"
+        parts = [p for p in [grounding, telemetry_section.strip(), joined_attachments, user_block] if p]
+        combined = "\n\n".join(parts)
         return clamp_text(combined, budget)
 
 
     def _prune_context(self, history: List[Dict[str, str]], current_prompt: str, max_tokens: int = 1500) -> List[Dict[str, str]]:
         """Prunes oldest conversation turns to fit within token budget using fast byte-length heuristic."""
-        # Fast heuristic: ~4.5 chars per token for English text (avoids .split() allocation overhead)
+        # ~4 chars per token for English text; cheaper than allocating .split() results.
         def _est_tokens(text: str) -> int:
             return max(1, len(text) // 4)
-        
-        total_tokens = _est_tokens(current_prompt)
-        msg_tokens = []
-        for msg in history:
-            t = _est_tokens(msg.get("content", ""))
-            msg_tokens.append(t)
-            total_tokens += t
-        
-        pruned = list(history)
-        idx = 0
-        while pruned and len(pruned) > 1 and total_tokens > max_tokens:
-            total_tokens -= msg_tokens[idx]
-            pruned.pop(0)
-            idx += 1
-            # Drop paired assistant response if it was a user->assistant turn
-            if pruned and pruned[0].get("role") == "assistant" and len(pruned) > 1:
-                total_tokens -= msg_tokens[idx]
-                pruned.pop(0)
-                idx += 1
-        
-        return pruned
+
+        msg_tokens = [_est_tokens(msg.get("content", "")) for msg in history]
+        total_tokens = _est_tokens(current_prompt) + sum(msg_tokens)
+
+        remaining = list(history)
+        dropped = 0
+        while len(remaining) > 1 and total_tokens > max_tokens:
+            total_tokens -= msg_tokens[dropped]
+            remaining.pop(0)
+            dropped += 1
+            # Keep user/assistant turns paired so the model never sees an orphaned reply.
+            if len(remaining) > 1 and remaining[0].get("role") == "assistant":
+                total_tokens -= msg_tokens[dropped]
+                remaining.pop(0)
+                dropped += 1
+
+        return remaining
 
     def generate_stream(
         self,
         prompt: str,
         chat_history: List[Dict[str, str]] = None,
         attachments: List[Dict[str, Any]] = None,
-        piloted_ship: Optional[str] = None
+        piloted_ship: Optional[str] = None,
+        telemetry_context: Optional[Dict[str, Any]] = None,
     ) -> Generator[Dict[str, Any], None, None]:
         """
         Streams A.U.R.A. response tokens with EVE tactical reasoning and dynamic hardware scaling.
@@ -753,7 +792,9 @@ class UnifiedInferenceEngine:
         has_image = any(att.get("type") == "image" for att in attachments)
         has_doc = any(att.get("type") == "document" for att in attachments)
         
-        full_user_prompt = self._build_contextual_prompt(prompt, attachments, piloted_ship=piloted_ship)
+        full_user_prompt = self._build_contextual_prompt(
+            prompt, attachments, piloted_ship=piloted_ship, telemetry_context=telemetry_context
+        )
         pruned_history = self._prune_context(chat_history, full_user_prompt)
         
         full_text = full_user_prompt + " ".join([m.get("content", "") for m in pruned_history])
@@ -774,7 +815,6 @@ class UnifiedInferenceEngine:
             "hardware_summary": self.detector.get_summary_string()
         }
 
-        hw_tag = hw_plan.get("hw_tag", "*A.U.R.A. ACCELERATED*")
         tokens_generated = 0
         gen_start_time = None
         first_token_time = None
@@ -822,12 +862,6 @@ class UnifiedInferenceEngine:
                 
                 gen_start_time = time.time()
                 first_token_time = None
-                
-                # Asynchronous parallel NPU co-processor continuous stream dispatch
-                npu_stop_event = None
-                coprocessor_target = hw_plan.get("coprocessor_target") or "NONE"
-                if self.coprocessor and coprocessor_target not in ("NONE", "CPU", "none", ""):
-                    npu_stop_event = self.coprocessor.start_stream_mesh(coprocessor_target)
 
                 try:
                     stream = self.llm.create_chat_completion(
@@ -901,8 +935,8 @@ class UnifiedInferenceEngine:
                             "elapsed": round(now - (first_token_time or gen_start_time), 2)
                         }
                 finally:
-                    if npu_stop_event is not None:
-                        npu_stop_event.set()
+                    if self.coprocessor is not None:
+                        self.coprocessor.stop_all_workers()
             else:
                 err_code = self.error_code or AURAErrorCode.ERR_1001_MODEL_NOT_FOUND
                 err_html = format_error_html(
@@ -917,6 +951,7 @@ class UnifiedInferenceEngine:
                     "current_tps": 0.0,
                     "elapsed": 0.05
                 }
+                return
         except Exception as e:
             err_code = AURAErrorCode.ERR_5001_WORKER_CRASH
             log_diagnostic_error(err_code, e, "engine.generate_stream")
@@ -929,6 +964,7 @@ class UnifiedInferenceEngine:
                 "current_tps": 0.0,
                 "elapsed": 0.1
             }
+            return
 
         total_decode_time = max(0.01, time.time() - (first_token_time or gen_start_time or overall_start))
         final_tps = round(tokens_generated / total_decode_time, 1) if tokens_generated > 0 else 0.0

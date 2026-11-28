@@ -38,7 +38,7 @@ _APP_ROOT = os.path.dirname(_TOOLS_DIR)
 if _APP_ROOT not in sys.path:
     sys.path.insert(0, _APP_ROOT)
 
-from version import VERSION
+from core.version import VERSION
 from core import get_event_bus
 from core.events import (
     IntelReportEvent, XMPPBroadcastAlertEvent, XMPPMessageReceivedEvent,
@@ -63,8 +63,11 @@ from subsystems.voip_mumble import (
 
 
 def test_subsystems():
+    from core.version import __version__, APP_VERSION
     print(f"[TEST] Version source data check: {VERSION}")
-    assert VERSION == "v0.6.0-alpha.4", f"Expected v0.6.0-alpha.4 but got {VERSION}"
+    assert VERSION == f"v{APP_VERSION}" and __version__ == APP_VERSION, (
+        f"Inconsistent version constants: VERSION={VERSION}, __version__={__version__}, APP_VERSION={APP_VERSION}"
+    )
 
     # 1. EventBus Test
     print("[TEST] EventBus publishing & subscription check...")
@@ -531,6 +534,105 @@ Small Ancillary Armor Repairer
     assert voip_sub.stop() is True
     assert len(voip_sub.get_channels()) == 0
     print(" -> VOIPMumbleSubsystem passed! Channel text history & speaking telemetry verified.")
+
+    # 9. Combat Subsystem Test
+    print("[TEST] CombatSubsystem log parsing, live DPS rolling windows & EWAR tracking check...")
+    from subsystems.combat import CombatSubsystem, CombatLogParser
+    combat_sub = CombatSubsystem()
+    assert combat_sub.initialize() is True
+    assert combat_sub.start() is True
+
+    # Test parser with synthetic lines
+    c_parser = CombatLogParser()
+    p_hit = c_parser.parse_line("[ 2026.10.14 03:00:00 ] (combat) 1250 to Drifter Response Battleship - Scourge Fury Heavy Missile - Wrecking")
+    assert p_hit is not None
+    assert p_hit.amount == 1250
+    assert p_hit.is_incoming is False
+    assert p_hit.damage_type == "Kinetic"
+    assert p_hit.quality == "Wrecking"
+
+    p_in = c_parser.parse_line("[ 2026.10.14 03:00:01 ] (combat) 450 from Drifter Response Battleship - Heavy Neutron Blaster II - Penetrates")
+    assert p_in is not None
+    assert p_in.amount == 450
+    assert p_in.is_incoming is True
+    assert p_in.damage_type == "Thermal"
+
+    p_ewar = c_parser.parse_line("[ 2026.10.14 03:00:02 ] (combat) Warp scramble attempt from HostileInterdictor to you!")
+    assert p_ewar is not None
+    assert p_ewar.ewar_type == "SCRAMBLE"
+
+    # Test subsystem live ingestion and snapshots
+    import time as _t
+    now_ts = _t.strftime("%Y.%m.%d %H:%M:%S", _t.localtime())
+    combat_sub.ingest_log_line(f"[ {now_ts} ] (combat) 600 to HostileInterdictor - Heavy Pulse Laser II - Hits")
+    combat_sub.ingest_log_line(f"[ {now_ts} ] (combat) 350 from HostileInterdictor - 200mm AutoCannon II - Glances")
+    combat_sub.ingest_log_line(f"[ {now_ts} ] (combat) Warp disrupt attempt from HostileInterdictor to you!")
+
+    snap = combat_sub.get_combat_snapshot()
+    assert snap["dps"]["outgoing_10s"] > 0.0
+    assert snap["dps"]["incoming_10s"] > 0.0
+    assert len(snap["active_ewar"]) >= 1
+    assert any(e["attacker"] == "HostileInterdictor" for e in snap["active_ewar"])
+    assert combat_sub.stop() is True
+    print(" -> CombatSubsystem passed! Damage profiling, 10s/30s/60s rolling windows, and EWAR tracking verified.")
+
+    # 10. Utilities Subsystem Test
+    print("[TEST] UtilitiesSubsystem valuation, reprocessing, survey scanning, killmail & PI checks...")
+    from subsystems.utilities import UtilitiesSubsystem, PICalculator
+    util_sub = UtilitiesSubsystem()
+    assert util_sub.initialize() is True
+    assert util_sub.start() is True
+
+    # 10a. Cargo & Loot Valuation
+    sample_cargo = "Tritanium\t500000\tMinerals\nPyerite\t200000\tMinerals\nHeavy Missile Launcher II\t10\tMissile Launcher Heavy"
+    val = util_sub.parse_cargo(sample_cargo)
+    assert len(val.items) == 3
+    assert val.total_volume_m3 > 0.0
+    assert val.total_isk > 0.0
+    assert len(val.recommended_hauler) > 0
+
+    # 10b. Ore Reprocessing
+    rep = util_sub.calculate_reprocessing("Veldspar", 10000, efficiency_pct=0.80)
+    assert rep.ore_units == 10000
+    assert any(m.mineral == "Tritanium" for m in rep.minerals)
+    assert rep.mineral_value_isk > 0
+
+    # 10c. Mining Survey Scanner
+    survey = util_sub.parse_survey_scan("Veldspar\t40000\t12km\nPyroxeres\t15000\t18km")
+    assert len(survey) == 2
+    assert survey[0].volume_m3 > 0
+
+    # 10d. Killmail Parser & EFT Fit Exporter
+    sample_km = """2026.10.14 03:15:00
+Victim: DeadPilot
+Corp: TestCorp
+Alliance: TestAlliance
+Faction: None
+Destroyed: Caracal
+System: Tama
+Damage Taken: 25000
+Involved Parties:
+Name: TestPirate (laid the final blow)
+Damage Done: 25000
+Destroyed items:
+Heavy Missile Launcher II
+Dropped items:
+Damage Control II
+50MN Cold-Gas Enduring Microwarpdrive"""
+    km = util_sub.parse_killmail(sample_km)
+    assert km.ship_name == "Caracal"
+    assert km.victim_name == "DeadPilot"
+    assert len(km.eft_fit) > 0
+    assert "[Caracal, " in km.eft_fit
+
+    # 10e. Planetary Industry Tree
+    pi = PICalculator()
+    tree = pi.solve_production_tree("Integrity Response Drones", quantity=1)
+    assert tree["tier"] == "P4"
+    assert len(tree["inputs"]) > 0
+
+    assert util_sub.stop() is True
+    print(" -> UtilitiesSubsystem passed! All 5 industrial/tactical calculators verified.")
 
     print("\n[SUCCESS] ALL SUBSYSTEM TESTS PASSED CLEANLY!")
     return True
