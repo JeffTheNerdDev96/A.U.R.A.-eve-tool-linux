@@ -4,6 +4,9 @@ Your all-in-one EVE Online tactical tool — Linux Edition
 # Adaptive Underworld Recon Array (A.U.R.A.) — Native Linux & Ubuntu Quickstart
 
 **Product Version:** `v1.0-beta`  
+
+This version will be merged into the standard repository after the first beta is fully released. It is temporarily maintained here to allow separate debugging during alpha and pre-beta development.
+
 **License:** GNU Affero General Public License Version 3 (AGPL-3.0)  
 **Author & Maintainer:** JeffTheNerdDev96  
 
