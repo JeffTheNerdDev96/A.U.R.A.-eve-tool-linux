@@ -1,14 +1,32 @@
 # A.U.R.A.-eve-tool-linux
 Your all-in-one EVE Online tactical tool — Linux Edition
 
+> [!IMPORTANT]
+> **This Linux-specific version is being discontinued.**
+> It will be folded into the main branch of the main A.U.R.A. repository at the **v1.0 beta full release**. **All future Linux support and code updates will live under the main repository.**
+>
+> This build existed only as an alpha setup for early testing. Keeping it separate allowed Windows and Linux to be tested independently and made tooling easier during alpha development.
+>
+> This version was last updated to an early pre-release v1.0 beta build, as a final sync and test before unification. It does not include the 45+ bug fixes and improvements made since. **Forking or building on this repository is not recommended.**
+
+#
+
 # Adaptive Underworld Recon Array (A.U.R.A.) — Native Linux & Ubuntu Quickstart
 
-**Product Version:** `v1.0-beta`  
-
-This version will be merged into the standard repository after the first beta is fully released. It is temporarily maintained here to allow separate debugging during alpha and pre-beta development.
+**Product Version:** `v1.0-pre-beta`  
+**Status:** Being discontinued — merging into the main branch at v1.0 beta full release  
 
 **License:** GNU Affero General Public License Version 3 (AGPL-3.0)  
 **Author & Maintainer:** JeffTheNerdDev96  
+
+---
+
+## What This Means for Linux Users
+
+- **Linux support is continuing.** Only this separate version is being retired.
+- **Future updates** will be made in the main A.U.R.A. repository.
+- **At the v1.0 beta launch**, switch to the main repository for the unified release.
+- **The instructions below** apply to this alpha testing build. Refer to the main repository's documentation for the unified release.
 
 ---
 
